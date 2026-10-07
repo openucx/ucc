@@ -225,6 +225,7 @@ static inline ucc_status_t ucc_task_complete(ucc_coll_task_t *task)
     ucc_coll_callback_t cb        = task->cb;
     int                 has_cb    = task->flags & UCC_COLL_TASK_FLAG_CB;
     int                 has_sched = task->schedule != NULL;
+    ucc_status_t        ee_status;
 
     ucc_assert((status == UCC_OK) || (status < 0));
 
@@ -265,17 +266,21 @@ static inline ucc_status_t ucc_task_complete(ucc_coll_task_t *task)
     }
 
     if ((task->executor) && (task->flags & UCC_COLL_TASK_FLAG_EXECUTOR_STOP)) {
-        status = ucc_ee_executor_stop(task->executor);
-        if (ucc_unlikely(status != UCC_OK)) {
-            ucc_error("failed to stop executor %s", ucc_status_string(status));
+        ee_status = ucc_ee_executor_stop(task->executor);
+        if (ucc_unlikely(ee_status != UCC_OK)) {
+            ucc_error("failed to stop executor %s",
+                      ucc_status_string(ee_status));
+            /* never mask an earlier task error */
+            status = (status == UCC_OK) ? ee_status : status;
         }
     }
 
     if ((task->executor) && (task->flags & UCC_COLL_TASK_FLAG_EXECUTOR_DESTROY)) {
-        status = ucc_ee_executor_finalize(task->executor);
-        if (ucc_unlikely(status != UCC_OK)) {
+        ee_status = ucc_ee_executor_finalize(task->executor);
+        if (ucc_unlikely(ee_status != UCC_OK)) {
             ucc_error("failed to finalize executor %s",
-                      ucc_status_string(status));
+                      ucc_status_string(ee_status));
+            status = (status == UCC_OK) ? ee_status : status;
         }
         task->executor = NULL;
     }
