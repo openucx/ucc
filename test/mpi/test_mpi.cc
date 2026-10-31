@@ -324,10 +324,8 @@ int ucc_coll_inplace_supported(ucc_coll_type_t c)
     case UCC_COLL_TYPE_BCAST:
     case UCC_COLL_TYPE_FANIN:
     case UCC_COLL_TYPE_FANOUT:
-    /* remove alltoall [v] from here once it starts supporting inplace */
-    case UCC_COLL_TYPE_ALLTOALL:
+    /* alltoallv still lacks an inplace path; remove it once it does */
     case UCC_COLL_TYPE_ALLTOALLV:
-    /**/
         return 0;
     default:
         return 1;

@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -105,7 +105,8 @@ ucc_status_t TestAlltoall::check()
 
     MPI_Comm_rank(team.comm, &rank);
     MPI_Comm_size(team.comm, &size);
-    single_rank_count = args.src.info.count / size;
+    /* src.info is unset for in-place; dst.info.count is set in both modes. */
+    single_rank_count = args.dst.info.count / size;
 
     for (i = 0; i < size; i++) {
         init_buffer(PTR_OFFSET(check_buf, i * single_rank_count * ucc_dt_size(dt)),
