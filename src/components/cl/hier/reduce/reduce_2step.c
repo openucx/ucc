@@ -125,6 +125,10 @@ ucc_cl_hier_reduce_2step_init_schedule(ucc_base_coll_args_t *coll_args,
                 goto out;
             }
             args.args.dst.info.buffer = cl_schedule->scratch->addr;
+            /* scratch is not the user's mapped memory */
+            args.args.flags &= ~(UCC_COLL_ARGS_FLAG_MEM_MAPPED_BUFFERS |
+                                 UCC_COLL_ARGS_FLAG_SRC_MEMH_GLOBAL |
+                                 UCC_COLL_ARGS_FLAG_DST_MEMH_GLOBAL);
             if (root_on_local_node) {
                 first_task = 1;
                 args.args.src.info.buffer = cl_schedule->scratch->addr;
@@ -177,6 +181,9 @@ ucc_cl_hier_reduce_2step_init_schedule(ucc_base_coll_args_t *coll_args,
 out:
     for (i = 0; i < n_tasks; i++) {
         tasks[i]->finalize(tasks[i]);
+    }
+    if (cl_schedule->scratch) {
+        ucc_mc_free(cl_schedule->scratch);
     }
     ucc_cl_hier_put_schedule(schedule);
     return status;

@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2022-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2022-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -119,6 +119,7 @@ static ucc_status_t ucc_cl_hier_allreduce_split_rail_frag_init(
     if (ucc_unlikely(!cl_schedule)) {
         return UCC_ERR_NO_MEMORY;
     }
+    cl_schedule->allreduce_split_rail.counts = NULL;
 
     schedule = &cl_schedule->super.super;
     status   = ucc_schedule_init(schedule, coll_args, team);
@@ -254,6 +255,7 @@ err_ar:
         ucc_collective_finalize(&task_rs->super);
     }
 err_rs:
+    ucc_free(cl_schedule->allreduce_split_rail.counts);
     ucc_cl_hier_put_schedule(schedule);
     return status;
 }
