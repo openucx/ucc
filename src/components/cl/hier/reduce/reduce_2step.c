@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2022-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2022-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -91,7 +91,7 @@ ucc_cl_hier_reduce_2step_init_schedule(ucc_base_coll_args_t *coll_args,
         args.args.dst.info.count    = args.args.src.info.count;
         args.args.dst.info.mem_type = args.args.src.info.mem_type;
         args.args.dst.info.datatype = args.args.src.info.datatype;
-        args.args.mask &= (~UCC_COLL_ARGS_FLAG_IN_PLACE);
+        args.args.flags &= (~UCC_COLL_ARGS_FLAG_IN_PLACE);
     }
 
     cl_schedule = ucc_cl_hier_get_schedule(cl_team);
