@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2023-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -271,15 +271,17 @@ ucc_status_t ucc_tl_ucp_alltoall_bruck_init(ucc_base_coll_args_t *coll_args,
     ucc_tl_ucp_team_t *tl_team  = ucc_derived_of(team, ucc_tl_ucp_team_t);
     ucc_rank_t         tsize    = UCC_TL_TEAM_SIZE(tl_team);
     ucc_coll_args_t   *args     = &coll_args->args;
-    size_t             ssize    = ucc_dt_size(args->src.info.datatype) *
-                                  args->src.info.count;
-    size_t             seg_size = ssize / tsize;
     int                is_bcopy = 0;
+    size_t             ssize, seg_size;
     size_t scratch_size;
     ucc_tl_ucp_task_t *task;
     ucc_status_t status;
 
+    /* in-place: src.info may be unset, check before reading it */
     ALLTOALL_TASK_CHECK(coll_args->args, tl_team);
+    ssize                = ucc_dt_size(args->src.info.datatype) *
+                           args->src.info.count;
+    seg_size             = ssize / tsize;
     task                 = ucc_tl_ucp_init_task(coll_args, team);
     task->super.post     = ucc_tl_ucp_alltoall_bruck_start;
     task->super.progress = ucc_tl_ucp_alltoall_bruck_progress;
