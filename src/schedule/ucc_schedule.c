@@ -234,23 +234,28 @@ static ucc_schedule_t *ucc_schedule_set_error(ucc_coll_task_t *task,
 
 /* A dependent of a failed task never runs: it fails with the same status.
    It counts once, also when several failed dependencies reach it. */
-static void ucc_task_cancel(ucc_coll_task_t *task, ucc_status_t status)
+static void ucc_task_cancel(ucc_coll_task_t *parent, ucc_coll_task_t *task,
+                            ucc_status_t status)
 {
     if (task->super.status < 0) {
         return;
     }
     task->status       = status;
     task->super.status = status;
+    /* a run-on-error dependent posted after it inherits this start time */
+    task->start_time   = parent->start_time;
     ucc_task_error_notify(task, 1);
     ucc_schedule_task_failed(task, status);
 }
 
 /* Error of a failed (or cancelled) task reaches its listeners. Dependents in
-   the same schedule are cancelled; other listeners keep the error handler. */
+   the same schedule are cancelled, or posted with ABORT if they run on error;
+   other listeners keep the error handler. */
 static void ucc_task_error_notify(ucc_coll_task_t *parent_task, int cancelled)
 {
     ucc_event_manager_t *em;
     ucc_em_listener_t   *l;
+    ucc_status_t         status;
     int                  i;
 
     /* before any dependent runs, so a later error cannot take its place */
@@ -272,7 +277,17 @@ static void ucc_task_error_notify(ucc_coll_task_t *parent_task, int cancelled)
             if (!cancelled && (l->event != UCC_EVENT_COMPLETED)) {
                 continue; /* fired when the parent started */
             }
-            ucc_task_cancel(l->task, parent_task->status);
+            if (l->task->flags & UCC_COLL_TASK_FLAG_RUN_ON_ERROR) {
+                /* peers that saw no error wait for it in its protocol */
+                l->task->flags |= UCC_COLL_TASK_FLAG_ABORT;
+                status          = l->handler(parent_task, l->task);
+                if (ucc_unlikely(status < 0)) {
+                    /* a failed abort-mode post counts as a failed task */
+                    ucc_task_cancel(parent_task, l->task, status);
+                }
+                continue;
+            }
+            ucc_task_cancel(parent_task, l->task, parent_task->status);
         }
     }
 }
@@ -379,10 +394,17 @@ ucc_status_t ucc_schedule_add_task(ucc_schedule_t *schedule,
 ucc_status_t ucc_schedule_start(ucc_coll_task_t *task)
 {
     ucc_schedule_t *schedule = ucc_derived_of(task, ucc_schedule_t);
+    uint32_t        i;
 
     schedule->n_completed_tasks  = 0;
     schedule->super.status       = UCC_INPROGRESS;
     schedule->super.super.status = UCC_INPROGRESS;
+    /* a restart posts every task in normal mode (pipelined: no tasks[]) */
+    if (!(task->flags & UCC_COLL_TASK_FLAG_IS_PIPELINED_SCHEDULE)) {
+        for (i = 0; i < schedule->n_tasks; i++) {
+            schedule->tasks[i]->flags &= ~UCC_COLL_TASK_FLAG_ABORT;
+        }
+    }
     return ucc_event_manager_notify(&schedule->super,
                                     UCC_EVENT_SCHEDULE_STARTED);
 }

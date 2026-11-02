@@ -14,6 +14,8 @@ extern "C" {
 #include "schedule/ucc_schedule.h"
 #include "schedule/ucc_schedule_pipelined.h"
 #include "core/ucc_context.h"
+#include "core/ucc_progress_queue.h"
+#include "core/ucc_team.h"
 #include "components/base/ucc_base_iface.h"
 #include "utils/ucc_malloc.h"
 #include "utils/ucc_spinlock.h"
@@ -1637,26 +1639,40 @@ UCC_TEST_F(test_schedule, em_nodes_freed_exactly_once)
    The diamond adds D after B and C (ucc_task_subscribe_dep). */
 class test_schedule_error : public ucc::test {
   public:
-    ucc_context_t       core_ctx;
-    ucc_base_context_t  base_ctx;
-    ucc_base_team_t     team;
-    ucc_schedule_t      schedule;
-    ucc_coll_task_t     tasks[4];
-    int                 n_tasks;
-    static int          n_posts[4];
-    static int          n_cbs;
-    static ucc_status_t cb_status;
-    static bool         a_fails; /* A's post fails */
+    ucc_context_t         core_ctx;
+    ucc_base_lib_t        lib;
+    ucc_base_context_t    base_ctx;
+    ucc_base_team_t       team;
+    ucc_team_t            core_team; /* for the timeout warning */
+    ucc_schedule_t        schedule;
+    ucc_coll_task_t       tasks[4];
+    int                   n_tasks;
+    ucc_progress_queue_t *pq;
+    static int            n_posts[4];
+    static int            n_aborts[4];
+    static int            n_cbs;
+    static ucc_status_t   cb_status;
+    static bool           a_fails;     /* A's post fails */
+    static bool           abort_fails; /* a post with ABORT returns an error */
+    static bool           keep_abort;  /* posts leave ABORT set */
+    static int            n_passes;    /* queued progress: passes in progress */
 
-    test_schedule_error() : core_ctx(), base_ctx(), team(), n_tasks(0)
+    test_schedule_error() : core_ctx(), lib(), base_ctx(), team(),
+                            core_team(), n_tasks(0), pq(NULL)
     {
+        ucc_strncpy_safe(lib.log_component.name, "TL_TEST",
+                         sizeof(lib.log_component.name));
+        base_ctx.lib         = &lib;
         base_ctx.ucc_context = &core_ctx;
         team.context         = &base_ctx;
         n_cbs                = 0;
         cb_status            = UCC_OPERATION_INITIALIZED;
         a_fails              = true;
+        abort_fails          = false;
+        keep_abort           = false;
+        n_passes             = 0;
         for (int i = 0; i < 4; i++) {
-            n_posts[i] = 0;
+            n_posts[i] = n_aborts[i] = 0;
         }
     }
 
@@ -1667,15 +1683,39 @@ class test_schedule_error : public ucc::test {
 
     static test_schedule_error *self;
 
-    /* A fails at once; B and C would succeed */
+    /* A fails at once; B and C complete with an error only if aborted */
     static ucc_status_t post(ucc_coll_task_t *task)
     {
         int i = index(self, task);
 
         n_posts[i]++;
-        task->status       = (i == 0 && a_fails) ? UCC_ERR_NO_RESOURCE : UCC_OK;
+        if (task->flags & UCC_COLL_TASK_FLAG_ABORT) {
+            n_aborts[i]++;
+            if (abort_fails) {
+                return UCC_ERR_NO_MEMORY;
+            }
+            if (!keep_abort) {
+                task->flags &= ~UCC_COLL_TASK_FLAG_ABORT;
+            }
+            task->status = UCC_ERR_NO_MESSAGE;
+        } else {
+            task->status = (i == 0 && a_fails) ? UCC_ERR_NO_RESOURCE : UCC_OK;
+        }
         task->super.status = UCC_INPROGRESS;
+        if (self->pq && (task->status != UCC_ERR_NO_RESOURCE)) {
+            task->status = UCC_INPROGRESS;
+            self->pq->enqueue(self->pq, task);
+            return UCC_OK;
+        }
         return ucc_task_complete(task);
+    }
+
+    /* queued tasks stay in progress for n_passes passes */
+    static void progress(ucc_coll_task_t *task)
+    {
+        if (n_passes-- <= 0) {
+            task->status = UCC_ERR_NO_MESSAGE;
+        }
     }
 
     static void cb(void *data, ucc_status_t st)
@@ -1696,7 +1736,8 @@ class test_schedule_error : public ucc::test {
             ucc_coll_task_construct(&tasks[i]);
             n_tasks++;
             ASSERT_EQ(UCC_OK, ucc_coll_task_init(&tasks[i], NULL, &team));
-            tasks[i].post = post;
+            tasks[i].post     = post;
+            tasks[i].progress = progress;
             ASSERT_EQ(UCC_OK, ucc_schedule_add_task(&schedule, &tasks[i]));
         }
         ASSERT_EQ(UCC_OK, ucc_event_manager_subscribe(
@@ -1738,6 +1779,9 @@ class test_schedule_error : public ucc::test {
 
     void TearDown() override
     {
+        if (pq) {
+            ucc_progress_queue_finalize(pq);
+        }
         for (int i = 0; i < n_tasks; i++) {
             ucc_coll_task_destruct(&tasks[i]);
         }
@@ -1746,9 +1790,13 @@ class test_schedule_error : public ucc::test {
 };
 
 int                  test_schedule_error::n_posts[4];
+int                  test_schedule_error::n_aborts[4];
 int                  test_schedule_error::n_cbs;
 ucc_status_t         test_schedule_error::cb_status;
 bool                 test_schedule_error::a_fails;
+bool                 test_schedule_error::abort_fails;
+bool                 test_schedule_error::keep_abort;
+int                  test_schedule_error::n_passes;
 test_schedule_error *test_schedule_error::self;
 
 /* B and C cannot run: cancelled, and the schedule completes with A's error */
@@ -1766,6 +1814,21 @@ UCC_TEST_F(test_schedule_error, cancel)
     EXPECT_EQ(UCC_ERR_NO_RESOURCE, schedule.super.super.status);
 }
 
+/* C runs on error: posted with ABORT after B is cancelled; first error wins */
+UCC_TEST_F(test_schedule_error, run_on_error)
+{
+    init(UCC_COLL_TASK_FLAG_RUN_ON_ERROR);
+    ucc_schedule_start(&schedule.super);
+    EXPECT_EQ(1, n_posts[0]);
+    EXPECT_EQ(0, n_posts[1]);
+    EXPECT_EQ(1, n_posts[2]);
+    EXPECT_EQ(1, n_aborts[2]);
+    EXPECT_EQ(0u, tasks[2].flags & UCC_COLL_TASK_FLAG_ABORT);
+    EXPECT_EQ(1, n_cbs);
+    EXPECT_EQ(UCC_ERR_NO_RESOURCE, cb_status);
+    EXPECT_EQ(UCC_ERR_NO_RESOURCE, schedule.super.super.status);
+}
+
 /* B and C both cancel D: D counts once, and the schedule completes after A */
 UCC_TEST_F(test_schedule_error, diamond)
 {
@@ -1777,6 +1840,76 @@ UCC_TEST_F(test_schedule_error, diamond)
         EXPECT_EQ(UCC_ERR_NO_RESOURCE, tasks[i].super.status) << "task " << i;
     }
     EXPECT_EQ(4u, schedule.n_completed_tasks);
+    EXPECT_EQ(1, n_cbs);
+    EXPECT_EQ(UCC_ERR_NO_RESOURCE, cb_status);
+}
+
+/* D runs on error: posted once with ABORT, after both B and C */
+UCC_TEST_F(test_schedule_error, diamond_run_on_error)
+{
+    init_diamond(UCC_COLL_TASK_FLAG_RUN_ON_ERROR);
+    ucc_schedule_start(&schedule.super);
+    EXPECT_EQ(0, n_posts[1]);
+    EXPECT_EQ(0, n_posts[2]);
+    EXPECT_EQ(1, n_posts[3]);
+    EXPECT_EQ(1, n_aborts[3]);
+    EXPECT_EQ(4u, schedule.n_completed_tasks);
+    EXPECT_EQ(1, n_cbs);
+    EXPECT_EQ(UCC_ERR_NO_RESOURCE, cb_status);
+}
+
+/* C's abort-mode post fails: C counts as failed and the schedule completes */
+UCC_TEST_F(test_schedule_error, abort_post_fails)
+{
+    abort_fails = true;
+    init(UCC_COLL_TASK_FLAG_RUN_ON_ERROR);
+    ucc_schedule_start(&schedule.super);
+    EXPECT_EQ(1, n_posts[2]);
+    EXPECT_EQ(UCC_ERR_NO_MEMORY, tasks[2].super.status);
+    EXPECT_EQ(3u, schedule.n_completed_tasks);
+    EXPECT_EQ(1, n_cbs);
+    EXPECT_EQ(UCC_ERR_NO_RESOURCE, cb_status);
+}
+
+/* A restarted schedule posts C without ABORT, even if C left it set */
+UCC_TEST_F(test_schedule_error, repost_clears_abort)
+{
+    keep_abort = true;
+    init(UCC_COLL_TASK_FLAG_RUN_ON_ERROR);
+    ucc_schedule_start(&schedule.super);
+    ASSERT_EQ(1, n_aborts[2]);
+    ASSERT_EQ(UCC_ERR_NO_RESOURCE, cb_status);
+    a_fails = false;
+    ucc_schedule_start(&schedule.super);
+    EXPECT_EQ(2, n_posts[2]);
+    EXPECT_EQ(1, n_aborts[2]);
+    EXPECT_EQ(2, n_cbs);
+    EXPECT_EQ(UCC_OK, cb_status);
+}
+
+/* C runs on error with a user timeout: its clock starts when the collective
+   started, not at B's never-written start time */
+UCC_TEST_F(test_schedule_error, run_on_error_timeout)
+{
+    ASSERT_EQ(UCC_OK, ucc_progress_queue_init(&pq, UCC_THREAD_SINGLE, 0));
+    init(UCC_COLL_TASK_FLAG_RUN_ON_ERROR);
+    tasks[2].bargs.args.mask     |= UCC_COLL_ARGS_FIELD_FLAGS;
+    tasks[2].bargs.args.flags    |= UCC_COLL_ARGS_FLAG_TIMEOUT;
+    tasks[2].bargs.args.timeout   = 10.0;
+    tasks[2].bargs.args.coll_type = UCC_COLL_TYPE_BARRIER;
+    tasks[2].bargs.team           = &core_team;
+    tasks[1].start_time           = 0; /* stale value of a pooled task */
+    schedule.super.start_time     = ucc_get_time();
+    n_passes                      = 2;
+    ucc_schedule_start(&schedule.super);
+    ASSERT_EQ(1, n_aborts[2]);
+    for (int i = 0; i < 2; i++) {
+        ucc_progress_queue(pq);
+        EXPECT_EQ(UCC_INPROGRESS, tasks[2].super.status) << "pass " << i;
+        EXPECT_EQ(0, n_cbs) << "pass " << i;
+    }
+    ucc_progress_queue(pq);
+    EXPECT_EQ(UCC_ERR_NO_MESSAGE, tasks[2].super.status);
     EXPECT_EQ(1, n_cbs);
     EXPECT_EQ(UCC_ERR_NO_RESOURCE, cb_status);
 }

@@ -109,6 +109,10 @@ enum {
     UCC_COLL_TASK_FLAG_IS_PIPELINED_SCHEDULE = UCC_BIT(6),
     /* fragment completed and is waiting to be restarted (pipelined schedules) */
     UCC_COLL_TASK_FLAG_RESTART_PENDING       = UCC_BIT(7),
+    /* set by the TL: post, do not cancel, when a dependency fails */
+    UCC_COLL_TASK_FLAG_RUN_ON_ERROR          = UCC_BIT(8),
+    /* posted after a failed dependency; the schedule keeps the error */
+    UCC_COLL_TASK_FLAG_ABORT                 = UCC_BIT(9),
 };
 
 typedef struct ucc_coll_task {
