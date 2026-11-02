@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2022, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -309,6 +309,8 @@ ucc_status_t ucc_tl_ucp_alltoall_onesided_init(ucc_base_coll_args_t *coll_args,
     ucc_task_subscribe_dep(&schedule->super, a2a_task,
                            UCC_EVENT_SCHEDULE_STARTED);
 
+    /* peers may still write this rank's buffers when its alltoall fails */
+    barrier_task->flags |= UCC_COLL_TASK_FLAG_RUN_ON_ERROR;
     ucc_schedule_add_task(schedule, barrier_task);
     ucc_task_subscribe_dep(a2a_task, barrier_task,
                            UCC_EVENT_COMPLETED);
