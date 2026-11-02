@@ -1632,3 +1632,196 @@ UCC_TEST_F(test_schedule, em_nodes_freed_exactly_once)
     ucc_coll_task_destruct(&task);
     ucc_coll_task_destruct(&listener_task);
 }
+
+/* Schedule A -> B -> C (start handlers on COMPLETED); A fails in its post.
+   The diamond adds D after B and C (ucc_task_subscribe_dep). */
+class test_schedule_error : public ucc::test {
+  public:
+    ucc_context_t       core_ctx;
+    ucc_base_context_t  base_ctx;
+    ucc_base_team_t     team;
+    ucc_schedule_t      schedule;
+    ucc_coll_task_t     tasks[4];
+    int                 n_tasks;
+    static int          n_posts[4];
+    static int          n_cbs;
+    static ucc_status_t cb_status;
+    static bool         a_fails; /* A's post fails */
+
+    test_schedule_error() : core_ctx(), base_ctx(), team(), n_tasks(0)
+    {
+        base_ctx.ucc_context = &core_ctx;
+        team.context         = &base_ctx;
+        n_cbs                = 0;
+        cb_status            = UCC_OPERATION_INITIALIZED;
+        a_fails              = true;
+        for (int i = 0; i < 4; i++) {
+            n_posts[i] = 0;
+        }
+    }
+
+    static int index(test_schedule_error *t, ucc_coll_task_t *task)
+    {
+        return (int)(task - t->tasks);
+    }
+
+    static test_schedule_error *self;
+
+    /* A fails at once; B and C would succeed */
+    static ucc_status_t post(ucc_coll_task_t *task)
+    {
+        int i = index(self, task);
+
+        n_posts[i]++;
+        task->status       = (i == 0 && a_fails) ? UCC_ERR_NO_RESOURCE : UCC_OK;
+        task->super.status = UCC_INPROGRESS;
+        return ucc_task_complete(task);
+    }
+
+    static void cb(void *data, ucc_status_t st)
+    {
+        n_cbs++;
+        cb_status = st;
+    }
+
+    void add_tasks(int n)
+    {
+        self = this;
+        ucc_coll_task_construct(&schedule.super);
+        ASSERT_EQ(UCC_OK, ucc_schedule_init(&schedule, &bargs(), &team));
+        schedule.super.cb.cb   = cb;
+        schedule.super.cb.data = this;
+        schedule.super.flags  |= UCC_COLL_TASK_FLAG_CB;
+        for (int i = 0; i < n; i++) {
+            ucc_coll_task_construct(&tasks[i]);
+            n_tasks++;
+            ASSERT_EQ(UCC_OK, ucc_coll_task_init(&tasks[i], NULL, &team));
+            tasks[i].post = post;
+            ASSERT_EQ(UCC_OK, ucc_schedule_add_task(&schedule, &tasks[i]));
+        }
+        ASSERT_EQ(UCC_OK, ucc_event_manager_subscribe(
+                              &schedule.super, UCC_EVENT_SCHEDULE_STARTED,
+                              &tasks[0], ucc_task_start_handler));
+    }
+
+    void init(uint32_t c_flags)
+    {
+        ASSERT_NO_FATAL_FAILURE(add_tasks(3));
+        tasks[2].flags |= c_flags;
+        for (int i = 1; i < 3; i++) {
+            ASSERT_EQ(UCC_OK, ucc_event_manager_subscribe(
+                                  &tasks[i - 1], UCC_EVENT_COMPLETED,
+                                  &tasks[i], ucc_task_start_handler));
+        }
+    }
+
+    /* A -> B, A -> C, {B, C} -> D */
+    void init_diamond(uint32_t d_flags)
+    {
+        ASSERT_NO_FATAL_FAILURE(add_tasks(4));
+        tasks[3].flags |= d_flags;
+        for (int i = 1; i < 3; i++) {
+            ASSERT_EQ(UCC_OK, ucc_event_manager_subscribe(
+                                  &tasks[0], UCC_EVENT_COMPLETED,
+                                  &tasks[i], ucc_task_start_handler));
+            ASSERT_EQ(UCC_OK, ucc_task_subscribe_dep(&tasks[i], &tasks[3],
+                                                     UCC_EVENT_COMPLETED));
+        }
+    }
+
+    static ucc_base_coll_args_t &bargs()
+    {
+        static ucc_base_coll_args_t b = {};
+
+        return b;
+    }
+
+    void TearDown() override
+    {
+        for (int i = 0; i < n_tasks; i++) {
+            ucc_coll_task_destruct(&tasks[i]);
+        }
+        ucc_coll_task_destruct(&schedule.super);
+    }
+};
+
+int                  test_schedule_error::n_posts[4];
+int                  test_schedule_error::n_cbs;
+ucc_status_t         test_schedule_error::cb_status;
+bool                 test_schedule_error::a_fails;
+test_schedule_error *test_schedule_error::self;
+
+/* B and C cannot run: cancelled, and the schedule completes with A's error */
+UCC_TEST_F(test_schedule_error, cancel)
+{
+    init(0);
+    ucc_schedule_start(&schedule.super);
+    EXPECT_EQ(1, n_posts[0]);
+    EXPECT_EQ(0, n_posts[1]);
+    EXPECT_EQ(0, n_posts[2]);
+    EXPECT_EQ(UCC_ERR_NO_RESOURCE, tasks[1].super.status);
+    EXPECT_EQ(UCC_ERR_NO_RESOURCE, tasks[2].super.status);
+    EXPECT_EQ(1, n_cbs);
+    EXPECT_EQ(UCC_ERR_NO_RESOURCE, cb_status);
+    EXPECT_EQ(UCC_ERR_NO_RESOURCE, schedule.super.super.status);
+}
+
+/* B and C both cancel D: D counts once, and the schedule completes after A */
+UCC_TEST_F(test_schedule_error, diamond)
+{
+    init_diamond(0);
+    ucc_schedule_start(&schedule.super);
+    EXPECT_EQ(1, n_posts[0]);
+    for (int i = 1; i < 4; i++) {
+        EXPECT_EQ(0, n_posts[i]) << "task " << i;
+        EXPECT_EQ(UCC_ERR_NO_RESOURCE, tasks[i].super.status) << "task " << i;
+    }
+    EXPECT_EQ(4u, schedule.n_completed_tasks);
+    EXPECT_EQ(1, n_cbs);
+    EXPECT_EQ(UCC_ERR_NO_RESOURCE, cb_status);
+}
+
+/* Two tasks of one schedule fail on two threads at once: one of the two
+   errors is kept (the data race shows under TSAN) */
+UCC_TEST_F(test_schedule_error, concurrent_errors)
+{
+    const int        iters = 100;
+    std::atomic<int> ready;
+
+    a_fails = false;
+    for (int it = 0; it < iters; it++) {
+        if (it > 0) {
+            TearDown();
+            n_tasks = 0;
+        }
+        ASSERT_NO_FATAL_FAILURE(add_tasks(2));
+        ASSERT_EQ(UCC_OK, ucc_event_manager_subscribe(
+                              &schedule.super, UCC_EVENT_SCHEDULE_STARTED,
+                              &tasks[1], ucc_task_start_handler));
+        ucc_schedule_start(&schedule.super);
+        ASSERT_EQ(UCC_OK, schedule.super.status);
+        /* both tasks completed in their posts: run them again by hand */
+        schedule.n_completed_tasks = 0;
+        schedule.super.status      = UCC_INPROGRESS;
+        ready                      = 0;
+        std::vector<std::thread> t;
+        for (int i = 0; i < 2; i++) {
+            t.emplace_back([this, i, &ready]() {
+                tasks[i].status = (i == 0) ? UCC_ERR_NO_RESOURCE
+                                           : UCC_ERR_NO_MEMORY;
+                ready++;
+                while (ready < 2) {
+                }
+                ucc_task_complete(&tasks[i]);
+            });
+        }
+        for (auto &th : t) {
+            th.join();
+        }
+        EXPECT_EQ(2u, schedule.n_completed_tasks);
+        EXPECT_TRUE((schedule.super.status == UCC_ERR_NO_RESOURCE) ||
+                    (schedule.super.status == UCC_ERR_NO_MEMORY));
+        EXPECT_EQ(cb_status, schedule.super.status);
+    }
+    EXPECT_EQ(2 * iters, n_cbs);
+}

@@ -200,6 +200,83 @@ static ucc_status_t ucc_task_error_handler(ucc_coll_task_t *parent_task,
     return UCC_OK;
 }
 
+static ucc_status_t
+ucc_schedule_completed_handler(ucc_coll_task_t *parent_task,
+                               ucc_coll_task_t *task);
+
+static void ucc_task_error_notify(ucc_coll_task_t *parent_task, int cancelled);
+
+/* The plain schedule of a failed task keeps the first error it is told of */
+static ucc_schedule_t *ucc_schedule_set_error(ucc_coll_task_t *task,
+                                              ucc_status_t     status)
+{
+    ucc_schedule_t *schedule = task->schedule;
+    ucc_status_t    old      = UCC_INPROGRESS;
+    ucc_status_t    cur;
+
+    /* pipelined schedules restart fragments; they keep the error handler */
+    if (!schedule ||
+        (schedule->super.flags & UCC_COLL_TASK_FLAG_IS_PIPELINED_SCHEDULE)) {
+        return NULL;
+    }
+    /* tasks can fail on several threads at once */
+    while (old >= 0) {
+        cur = (ucc_status_t)ucc_atomic_cswap32(
+            (uint32_t *)&schedule->super.status, (uint32_t)old,
+            (uint32_t)status);
+        if (cur == old) {
+            break;
+        }
+        old = cur;
+    }
+    return schedule;
+}
+
+/* A dependent of a failed task never runs: it fails with the same status.
+   It counts once, also when several failed dependencies reach it. */
+static void ucc_task_cancel(ucc_coll_task_t *task, ucc_status_t status)
+{
+    if (task->super.status < 0) {
+        return;
+    }
+    task->status       = status;
+    task->super.status = status;
+    ucc_task_error_notify(task, 1);
+    ucc_schedule_task_failed(task, status);
+}
+
+/* Error of a failed (or cancelled) task reaches its listeners. Dependents in
+   the same schedule are cancelled; other listeners keep the error handler. */
+static void ucc_task_error_notify(ucc_coll_task_t *parent_task, int cancelled)
+{
+    ucc_event_manager_t *em;
+    ucc_em_listener_t   *l;
+    int                  i;
+
+    /* before any dependent runs, so a later error cannot take its place */
+    ucc_schedule_set_error(parent_task, parent_task->status);
+    ucc_list_for_each(em, &parent_task->em_list, list_elem) {
+        for (i = 0; i < em->n_listeners; i++) {
+            l = &em->listeners[i];
+            if ((l->handler == ucc_schedule_completed_handler) ||
+                (l->task->schedule == (ucc_schedule_t *)parent_task)) {
+                continue; /* counted, or a task of the failed schedule */
+            }
+            if (((l->handler != ucc_task_start_handler) &&
+                 (l->handler != ucc_dependency_handler)) ||
+                !parent_task->schedule ||
+                (l->task->schedule != parent_task->schedule)) {
+                ucc_task_error_handler(parent_task, l->task);
+                continue;
+            }
+            if (!cancelled && (l->event != UCC_EVENT_COMPLETED)) {
+                continue; /* fired when the parent started */
+            }
+            ucc_task_cancel(l->task, parent_task->status);
+        }
+    }
+}
+
 ucc_status_t ucc_event_manager_notify(ucc_coll_task_t *parent_task,
                                       ucc_event_t event)
 {
@@ -208,13 +285,13 @@ ucc_status_t ucc_event_manager_notify(ucc_coll_task_t *parent_task,
     ucc_status_t         status;
     int                  i;
 
+    if (ucc_unlikely(event == UCC_EVENT_ERROR)) {
+        ucc_task_error_notify(parent_task, 0);
+        return UCC_OK;
+    }
     ucc_list_for_each(em, &parent_task->em_list, list_elem) {
         for (i = 0; i < em->n_listeners; i++) {
             task = em->listeners[i].task;
-            if (ucc_unlikely(event == UCC_EVENT_ERROR)) {
-                ucc_task_error_handler(parent_task, task);
-                continue;
-            }
             if (em->listeners[i].event == event) {
                 status = em->listeners[i].handler(parent_task, task);
                 if (ucc_unlikely(status != UCC_OK)) {
@@ -244,10 +321,30 @@ ucc_schedule_completed_handler(ucc_coll_task_t *parent_task, //NOLINT
     n_completed_tasks = ucc_atomic_fadd32(&self->n_completed_tasks, 1);
 
     if (n_completed_tasks + 1 == self->n_tasks) {
-        self->super.status = UCC_OK;
+        if (self->super.status >= 0) {
+            self->super.status = UCC_OK;
+        }
         ucc_task_complete(&self->super);
     }
     return UCC_OK;
+}
+
+ucc_status_t ucc_schedule_task_failed(ucc_coll_task_t *task,
+                                      ucc_status_t status)
+{
+    ucc_schedule_t *schedule = ucc_schedule_set_error(task, status);
+    ucc_schedule_t *s;
+
+    if (!schedule) {
+        return status;
+    }
+    /* a pipelined schedule does not count a failed fragment */
+    for (s = schedule;
+         s && !(s->super.flags & UCC_COLL_TASK_FLAG_IS_PIPELINED_SCHEDULE);
+         s = s->super.schedule) {
+    }
+    ucc_schedule_completed_handler(task, &schedule->super);
+    return s ? status : UCC_OK;
 }
 
 ucc_status_t ucc_schedule_init(ucc_schedule_t *schedule,

@@ -219,12 +219,18 @@ ucc_status_t ucc_dependency_handler(ucc_coll_task_t *parent,
 ucc_status_t ucc_triggered_post(ucc_ee_h ee, ucc_ev_t *ev,
                                 ucc_coll_task_t *task);
 
+/* Counts a failed task in its schedule, which keeps the first error; returns
+   the status the caller still reports: UCC_OK unless inside a pipeline */
+ucc_status_t ucc_schedule_task_failed(ucc_coll_task_t *task,
+                                      ucc_status_t status);
+
 static inline ucc_status_t ucc_task_complete(ucc_coll_task_t *task)
 {
     ucc_status_t        status    = task->status;
     ucc_coll_callback_t cb        = task->cb;
     int                 has_cb    = task->flags & UCC_COLL_TASK_FLAG_CB;
     int                 has_sched = task->schedule != NULL;
+    int                 failed    = status < 0;
     ucc_status_t        ee_status;
 
     ucc_assert((status == UCC_OK) || (status < 0));
@@ -290,8 +296,16 @@ static inline ucc_status_t ucc_task_complete(ucc_coll_task_t *task)
         cb.cb(cb.data, status);
     }
 
-    if (has_sched && status == UCC_OK) {
-        status = ucc_event_manager_notify(task, UCC_EVENT_COMPLETED_SCHEDULE);
+    if (has_sched) {
+        if (ucc_likely(status == UCC_OK)) {
+            status = ucc_event_manager_notify(task,
+                                              UCC_EVENT_COMPLETED_SCHEDULE);
+        } else if (failed) {
+            /* the schedule reports this task's own failure at completion */
+            status = ucc_schedule_task_failed(task, status);
+        } else {
+            ucc_schedule_task_failed(task, status);
+        }
     }
 
     return status;
