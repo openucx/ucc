@@ -121,7 +121,7 @@ Within a single step, the wrapper script may run many sequential `$EXE`
 invocations — each is a fresh collective MPI job over the srun-provided ranks.
 
 Each `run` step passes `dockerImage:
-${registry_host}#sw-nbu-swx-hpcx-docker-local/${UCC_URI_SUFFIX}:${DOCKER_IMAGE_TAG}`,
+${registry_host}#sw-nbu-swx-ucc-docker-local/${UCC_URI_SUFFIX}:${DOCKER_IMAGE_TAG}`,
 `testScript`, `headNode`, `credentialsId`, `containerName`, and the
 `--ntasks-per-node` `extraArgs`.
 
