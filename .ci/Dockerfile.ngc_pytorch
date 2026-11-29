@@ -2,7 +2,7 @@ ARG CUDA_VER='12.9'
 ARG UCC_VERSION='1.0.0'
 ARG ARCH='x86_64'
 ARG OS='centos8'
-FROM il.artifactory.nvidia.com/sw-nbu-swx-hpcx-docker-local/ucc/${UCC_VERSION}/${ARCH}/${OS}/cuda${CUDA_VER}:base
+FROM il.artifactory.nvidia.com/sw-nbu-swx-ucc-docker-local/ucc/${UCC_VERSION}/${ARCH}/${OS}/cuda${CUDA_VER}:base
 ARG _UID=6213
 ARG _GID=11429
 ARG _LOGIN=swx-jenkins

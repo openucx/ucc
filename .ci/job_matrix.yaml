@@ -4,7 +4,7 @@ job: "ucc"
 step_allow_single_selector: true
 
 registry_host: "il.artifactory.nvidia.com"
-registry_path: "/sw-nbu-swx-hpcx-docker-local"
+registry_path: "/sw-nbu-swx-ucc-docker-local"
 registry_auth: "svcnbu-swx-hpcx-il-artifactory-token"
 
 volumes:
@@ -41,7 +41,7 @@ runs_on_dockers:
       name: "build_helper",
       tag: "latest",
       arch: "x86_64",
-      uri: "ucc/$arch/$name",
+      uri: "$arch/$name",
       build_args: "--no-cache",
     }
 

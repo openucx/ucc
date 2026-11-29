@@ -4,7 +4,7 @@ job: "ucc-mpi"
 step_allow_single_selector: true
 
 registry_host: "il.artifactory.nvidia.com"
-registry_path: "/sw-nbu-swx-hpcx-docker-local"
+registry_path: "/sw-nbu-swx-ucc-docker-local"
 registry_auth: "svcnbu-swx-hpcx-il-artifactory-token"
 
 kubernetes:
@@ -59,7 +59,7 @@ runs_on_dockers:
       name: "build_helper",
       tag: "mpi",
       arch: "x86_64",
-      uri: "ucc/$arch/$name",
+      uri: "$arch/$name",
       build_args: "--no-cache",
     }
 
@@ -97,7 +97,7 @@ steps:
       jobIdFile: "${JOB_ID_FILE}"
       testScript: "${SRC_DIR}/ucc/.ci/scripts/run_tests_ucc_mpi_slurm_bulk.sh"
       headNode: "${SLURM_HEAD_NODE}"
-      dockerImage: "${registry_host}#sw-nbu-swx-hpcx-docker-local/${UCC_URI_SUFFIX}:${DOCKER_IMAGE_TAG}"
+      dockerImage: "${registry_host}#sw-nbu-swx-ucc-docker-local/${UCC_URI_SUFFIX}:${DOCKER_IMAGE_TAG}"
       credentialsId: "${SCCTL_CREDENTIALS_ID}"
       containerName: "${SLURM_CONTAINER_NAME}"
       extraArgs: [
@@ -116,7 +116,7 @@ steps:
       jobIdFile: "${JOB_ID_FILE}"
       testScript: "${SRC_DIR}/ucc/.ci/scripts/run_tests_ucc_mpi_slurm_nccl.sh"
       headNode: "${SLURM_HEAD_NODE}"
-      dockerImage: "${registry_host}#sw-nbu-swx-hpcx-docker-local/${UCC_URI_SUFFIX}:${DOCKER_IMAGE_TAG}"
+      dockerImage: "${registry_host}#sw-nbu-swx-ucc-docker-local/${UCC_URI_SUFFIX}:${DOCKER_IMAGE_TAG}"
       credentialsId: "${SCCTL_CREDENTIALS_ID}"
       containerName: "${SLURM_CONTAINER_NAME}"
       extraArgs: [
@@ -135,7 +135,7 @@ steps:
       jobIdFile: "${JOB_ID_FILE}"
       testScript: "${SRC_DIR}/ucc/.ci/scripts/run_tests_ucc_mpi_slurm_tlcuda.sh"
       headNode: "${SLURM_HEAD_NODE}"
-      dockerImage: "${registry_host}#sw-nbu-swx-hpcx-docker-local/${UCC_URI_SUFFIX}:${DOCKER_IMAGE_TAG}"
+      dockerImage: "${registry_host}#sw-nbu-swx-ucc-docker-local/${UCC_URI_SUFFIX}:${DOCKER_IMAGE_TAG}"
       credentialsId: "${SCCTL_CREDENTIALS_ID}"
       containerName: "${SLURM_CONTAINER_NAME}"
       extraArgs: [

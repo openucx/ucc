@@ -9,7 +9,7 @@ credentials:
     }
 
 registry_host: "il.artifactory.nvidia.com"
-registry_path: "/sw-nbu-swx-hpcx-docker-local"
+registry_path: "/sw-nbu-swx-ucc-docker-local"
 registry_auth: "svcnbu-swx-hpcx-il-artifactory-token"
 
 kubernetes:
