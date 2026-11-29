@@ -1,5 +1,5 @@
 ARG CUDA_VER='11.4.2'
-FROM harbor.mellanox.com/torch-ucc/ucc/1.0.0/x86_64/centos8/cuda${CUDA_VER}:base
+FROM il.artifactory.nvidia.com/sw-nbu-swx-hpcx-docker-local/ucc/1.0.0/x86_64/centos8/cuda${CUDA_VER}:base
 
 RUN rm -rf  ${SRC_DIR}/ucc
 COPY . ${SRC_DIR}/ucc
