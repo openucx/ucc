@@ -8,9 +8,9 @@ credentials:
       passwordVariable: "UCC_PASSWORD",
     }
 
-registry_host: "harbor.mellanox.com"
-registry_path: "/torch-ucc"
-registry_auth: "ucc-harbor-credentials"
+registry_host: "il.artifactory.nvidia.com"
+registry_path: "/sw-nbu-swx-ucc-docker-local"
+registry_auth: "svcnbu-swx-hpcx-il-artifactory-token"
 
 kubernetes:
   cloud: il-ipp-blossom-prod
@@ -25,7 +25,7 @@ volumes:
 
 runs_on_dockers:
   - {
-      url: "harbor.mellanox.com/hpcx/x86_64/ubuntu24.04/builder:mofed-24.10-3.2.5.0",
+      url: "il.artifactory.nvidia.com/sw-nbu-swx-hpcx-docker-local/x86_64/ubuntu24.04/builder:mofed-24.10-3.2.5.0",
       name: "coverity",
       arch: "x86_64",
     }
