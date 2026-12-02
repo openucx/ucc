@@ -1,7 +1,8 @@
 #
 # SPDX-FileCopyrightText: NVIDIA CORPORATION & AFFILIATES
 # Copyright (c) 2001-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: BSD-3-Clause#
+# SPDX-License-Identifier: BSD-3-Clause
+#
 
 # Automake silent rules
 AM_V_LN   = $(AM_V_LN_@AM_V@)
