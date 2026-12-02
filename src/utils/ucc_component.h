@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2001-2020, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2001-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * See file LICENSE for terms.
  */
 
@@ -13,6 +13,21 @@
 
 #define UCC_MAX_FRAMEWORK_NAME_LEN 64
 #define UCC_MAX_COMPONENT_NAME_LEN 64
+
+/* ABI version of the UCC component (module) interface. Bump this when the
+   layout of a struct shared across the module boundary (e.g.
+   ucc_base_team_params_t) changes in a way that is incompatible with
+   previously built modules. Modules built against a different version are
+   rejected at load time, so an in-place upgrade cannot silently mix old and
+   new module layouts (an old module would read the new team params at the
+   wrong offsets). */
+#define UCC_COMPONENT_ABI_VERSION 1
+
+/* String suffix (with leading '_') appended to a module's iface symbol to
+   form the ABI version symbol the module exports (e.g. ucc_cl_basic ->
+   ucc_cl_basic_abi_version). Used by the loader to build the symbol name.
+   Must match the literal "_abi_version" suffix in UCC_BASE_IFACE_DECLARE. */
+#define UCC_COMPONENT_ABI_VERSION_SUFFIX "_abi_version"
 
 typedef struct ucc_component_iface {
     const char    *name;

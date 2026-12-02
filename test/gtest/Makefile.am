@@ -1,5 +1,5 @@
 #
-# Copyright (c) 2001-2014, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# Copyright (c) 2001-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # Copyright (C) UT-Battelle, LLC. 2015. ALL RIGHTS RESERVED.
 # Copyright (C) The University of Tennessee and the University of Tennessee Research Foundation. 2016. ALL RIGHTS RESERVED.
 # Copyright (C) Los Alamos National Security, LLC. 2018 ALL RIGHTS RESERVED.
@@ -77,6 +77,7 @@ gtest_SOURCES =                           \
 	core/test_mc.cc                       \
 	core/test_mc_reduce.cc                \
 	core/test_team.cc                     \
+	core/test_cl_scope.cc                 \
 	core/test_team_id_pool.cc             \
 	core/test_schedule.cc                 \
 	core/test_topo.cc                     \

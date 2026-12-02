@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -9,7 +9,6 @@
 
 #include "config.h"
 #include "ucc/api/ucc.h"
-#include "components/cl/ucc_cl_type.h"
 #include "utils/ucc_parser.h"
 #include "utils/ucc_mpool.h"
 
@@ -20,10 +19,7 @@ typedef struct ucc_tl_iface    ucc_tl_iface_t;
 
 typedef struct ucc_lib_config {
     char                    *full_prefix;
-    struct {
-        ucc_cl_type_t *types;
-        unsigned       count;
-    } cls;
+    ucc_config_names_array_t cls;
 } ucc_lib_config_t;
 
 typedef struct ucc_lib_info {

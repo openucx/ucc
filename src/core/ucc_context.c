@@ -1,11 +1,12 @@
 /**
- * Copyright (c) 2020-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
 
 #include "config.h"
 #include <stddef.h>
+#include <stdlib.h>
 #include "ucc_context.h"
 #include "components/topo/ucc_topo.h"
 #include "utils/ucc_proc_info.h"
@@ -822,9 +823,10 @@ static ucc_status_t ucc_context_create_service_team(
     t_params.params.ep            = ctx->rank;
     t_params.rank                 = ctx->rank;
     t_params.size                 = ctx->params.oob.n_oob_eps;
-    /* CORE scope id - never overlaps with CL type */
-    t_params.scope                = UCC_CL_LAST + 1;
+    /* CORE scope - never overlaps with CL scope slots */
+    t_params.scope                = UCC_TEAM_SCOPE_CORE;
     t_params.scope_id             = 0;
+    t_params.flags                = 0;
     t_params.id                   = 0;
     t_params.team                 = NULL;
     t_params.map.type             = UCC_EP_MAP_FULL;
@@ -868,6 +870,127 @@ exit_err:
     return status;
 }
 
+static int ucc_cl_ctx_name_cmp(const void *a, const void *b)
+{
+    const ucc_cl_context_t *ca = *(ucc_cl_context_t *const *)a;
+    const ucc_cl_context_t *cb = *(ucc_cl_context_t *const *)b;
+
+    return strcmp(
+        UCC_CL_CTX_IFACE(ca)->super.name, UCC_CL_CTX_IFACE(cb)->super.name);
+}
+
+/* Assign TL team scope slots to the active CL contexts. Slots follow CL name
+   order so every rank computes the same mapping regardless of load order. */
+static ucc_status_t ucc_context_assign_cl_scopes(ucc_context_t *ctx)
+{
+    ucc_cl_context_t *sorted[UCC_TEAM_SCOPE_MAX_CLS];
+    unsigned          i;
+
+    if (ctx->n_cl_ctx > UCC_TEAM_SCOPE_MAX_CLS) {
+        ucc_error(
+            "too many CLs enabled: %u, max %d",
+            ctx->n_cl_ctx,
+            UCC_TEAM_SCOPE_MAX_CLS);
+        return UCC_ERR_INVALID_PARAM;
+    }
+    for (i = 0; i < ctx->n_cl_ctx; i++) {
+        sorted[i] = ctx->cl_ctx[i];
+    }
+    qsort(sorted, ctx->n_cl_ctx, sizeof(sorted[0]), ucc_cl_ctx_name_cmp);
+    for (i = 0; i < ctx->n_cl_ctx; i++) {
+        sorted[i]->scope = (int)i;
+        ucc_debug(
+            "cl %s: scope %u", UCC_CL_CTX_IFACE(sorted[i])->super.name, i);
+    }
+    return UCC_OK;
+}
+
+/* Exchange the active CL set over OOB and fail if it differs across ranks.
+   Scope slots are assigned from the sorted active CL set (see
+   ucc_context_assign_cl_scopes), so if that set differs across ranks (e.g. a
+   vendor CL whose context create fails on one rank only) the same CL would get
+   different scope slots on different ranks and its TL team UCP tags would no
+   longer match. */
+static ucc_status_t ucc_context_check_cl_set_consistent(
+    ucc_context_t *ctx, const ucc_oob_coll_t *oob)
+{
+    typedef struct {
+        unsigned n_cl_ctx;
+        char     names[UCC_TEAM_SCOPE_MAX_CLS][UCC_MAX_COMPONENT_NAME_LEN];
+    } cl_set_t;
+
+    ucc_cl_context_t *sorted[UCC_TEAM_SCOPE_MAX_CLS];
+    cl_set_t         *local, *recv;
+    ucc_status_t      status;
+    void             *req;
+    unsigned          i, j;
+
+    local = ucc_calloc(1, sizeof(cl_set_t), "cl_set_local");
+    if (!local) {
+        return UCC_ERR_NO_MEMORY;
+    }
+    for (i = 0; i < ctx->n_cl_ctx; i++) {
+        sorted[i] = ctx->cl_ctx[i];
+    }
+    qsort(sorted, ctx->n_cl_ctx, sizeof(sorted[0]), ucc_cl_ctx_name_cmp);
+    local->n_cl_ctx = ctx->n_cl_ctx;
+    for (i = 0; i < ctx->n_cl_ctx; i++) {
+        ucc_strncpy_safe(
+            local->names[i],
+            UCC_CL_CTX_IFACE(sorted[i])->super.name,
+            UCC_MAX_COMPONENT_NAME_LEN);
+    }
+    recv = ucc_malloc(oob->n_oob_eps * sizeof(cl_set_t), "cl_set_recv");
+    if (!recv) {
+        ucc_free(local);
+        return UCC_ERR_NO_MEMORY;
+    }
+    status = oob->allgather(
+        local, recv, sizeof(cl_set_t), oob->coll_info, &req);
+    if (status < 0) {
+        ucc_error("failed to start oob allgather for CL set consistency check");
+        ucc_free(local);
+        ucc_free(recv);
+        return status;
+    }
+    do {
+        status = oob->req_test(req);
+        if (status < 0) {
+            ucc_error("oob allgather for CL set consistency check failed");
+            oob->req_free(req);
+            ucc_free(local);
+            ucc_free(recv);
+            return status;
+        }
+    } while (UCC_INPROGRESS == status);
+    oob->req_free(req);
+
+    for (i = 0; i < oob->n_oob_eps; i++) {
+        cl_set_t *other = &recv[i];
+        if (other->n_cl_ctx != local->n_cl_ctx) {
+            goto mismatch;
+        }
+        for (j = 0; j < local->n_cl_ctx; j++) {
+            if (0 != strcmp(other->names[j], local->names[j])) {
+                goto mismatch;
+            }
+        }
+    }
+    ucc_free(local);
+    ucc_free(recv);
+    return UCC_OK;
+
+mismatch:
+    ucc_error(
+        "the set of active CLs differs across ranks (local: %u CLs); "
+        "UCC requires the same CL set on all ranks, as for TLs",
+        local->n_cl_ctx);
+    status = UCC_ERR_INVALID_PARAM;
+    ucc_free(local);
+    ucc_free(recv);
+    return status;
+}
+
 ucc_status_t ucc_context_create_proc_info(
     ucc_lib_h lib, const ucc_context_params_t *params,
     const ucc_context_config_h config, ucc_context_h *context,
@@ -882,10 +1005,12 @@ ucc_status_t ucc_context_create_proc_info(
     ucc_base_ctx_attr_t       c_attr;
     ucc_cl_lib_attr_t         l_attr;
     ucc_cl_lib_t             *cl_lib;
+    ucc_cl_context_t         *cl_ctx;
     ucc_tl_context_t         *tl_ctx;
     ucc_tl_lib_t             *tl_lib;
     ucc_context_t            *ctx;
     ucc_status_t              status;
+    ucc_status_t              destroy_status;
     ucc_subset_t              set;
     ucc_rank_t                node_local_rank;
     uint64_t                  i, j, n_tl_ctx;
@@ -1017,7 +1142,7 @@ ucc_status_t ucc_context_create_proc_info(
         ucc_error("failed to allocate %zd bytes for cl_ctx array",
                   sizeof(ucc_cl_context_t *) * num_cls);
         status = UCC_ERR_NO_MEMORY;
-        goto error_ctx;
+        goto error_ctx_create;
     }
     ctx->n_cl_ctx = 0;
     ctx->cl_flags = 0;
@@ -1067,7 +1192,20 @@ ucc_status_t ucc_context_create_proc_info(
     if (0 == ctx->n_cl_ctx) {
         ucc_error("no CL context created in ucc_context_create");
         status = UCC_ERR_NO_MESSAGE;
-        goto error_ctx;
+        goto error_ctx_create;
+    }
+
+    status = ucc_context_assign_cl_scopes(ctx);
+    if (UCC_OK != status) {
+        goto error_ctx_create;
+    }
+
+    if ((params->mask & UCC_CONTEXT_PARAM_FIELD_OOB) &&
+        (params->oob.n_oob_eps > 1)) {
+        status = ucc_context_check_cl_set_consistent(ctx, &params->oob);
+        if (UCC_OK != status) {
+            goto error_ctx_create;
+        }
     }
 
     /* Initialize ctx thread mode:
@@ -1185,22 +1323,61 @@ ucc_status_t ucc_context_create_proc_info(
     return UCC_OK;
 
 error_ctx_create_epilog:
-    for (j = 0; j < created_ctx_counter; j++) {
-        tl_ctx = ctx->tl_ctx[j];
+error_ctx_create:
+    /* Destroy the created contexts before freeing the core context. The loops
+       are guarded by n_cl_ctx / n_tl_ctx, so when this label is reached before
+       ucc_create_tl_contexts() (both are 0) they are safe no-ops. Destroy each
+       created CL context first (through its own interface) so it releases its
+       references to the TL contexts, then destroy the TL contexts (e.g. their
+       UCP workers). The cl_ctx array is compacted (a CL that failed to create
+       is omitted), so the matching cl_lib must be taken from the context, not
+       from config->cl_cfgs. */
+    for (i = 0; i < ctx->n_cl_ctx; i++) {
+        cl_ctx = ctx->cl_ctx[i];
+        cl_lib = ucc_derived_of(cl_ctx->super.lib, ucc_cl_lib_t);
+        cl_lib->iface->context.destroy(&cl_ctx->super);
+    }
+    ucc_free(ctx->cl_ctx);
+    for (i = 0; i < ctx->n_tl_ctx; i++) {
+        tl_ctx = ctx->tl_ctx[i];
+        if ((ctx->service_team) && (tl_ctx == ctx->service_ctx)) {
+            /* destroyed together with the service team, below */
+            continue;
+        }
         tl_lib = ucc_derived_of(tl_ctx->super.lib, ucc_tl_lib_t);
         tl_lib->iface->context.destroy(&tl_ctx->super);
     }
-error_ctx_create:
-    for (i = 0; i < ctx->n_cl_ctx; i++) {
-        config->cl_cfgs[i]->cl_lib->iface->context.destroy(
-            &ctx->cl_ctx[i]->super);
+    ucc_free(ctx->tl_ctx);
+    if (ctx->service_team) {
+        /* The service team holds live endpoints on the UCP worker
+           (service_ctx): destroy the team first (progressing until it is
+           done), release the worker reference, then destroy the worker.
+           Mirrors ucc_context_destroy. */
+        /* A separate status: this is the error path, and `status` carries
+           the original create failure back to the caller. */
+        while (
+            UCC_INPROGRESS ==
+            (destroy_status = UCC_TL_CTX_IFACE(ctx->service_ctx)
+                                  ->team.destroy(&ctx->service_team->super))) {
+            ucc_context_progress(ctx);
+        }
+        if (destroy_status < 0) {
+            ucc_error("failed to destroy ctx service team");
+        }
+        ucc_tl_context_put(ctx->service_ctx);
+        tl_lib = ucc_derived_of(ctx->service_ctx->super.lib, ucc_tl_lib_t);
+        tl_lib->iface->context.destroy(&ctx->service_ctx->super);
     }
-    ucc_free(ctx->cl_ctx);
+    ucc_free(ctx->all_tls.names);
 error_ctx:
     ucc_context_topo_cleanup(ctx->topo);
     ctx->topo = NULL;
     ucc_free(ctx->addr_storage.storage);
     ctx->addr_storage.storage = NULL;
+    ucc_config_names_array_free(&ctx->net_devices);
+    if (ctx->pq) {
+        ucc_progress_queue_finalize(ctx->pq);
+    }
     ucc_free(ctx);
 error:
     return status;

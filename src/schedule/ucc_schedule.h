@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -15,7 +15,6 @@
 #include "components/base/ucc_base_iface.h"
 #include "components/ec/ucc_ec.h"
 #include "components/mc/ucc_mc.h"
-#include "components/cl/ucc_cl_type.h"
 
 #define MAX_LISTENERS 4
 
@@ -309,10 +308,12 @@ static inline ucc_status_t ucc_task_subscribe_dep(ucc_coll_task_t *target,
 
 #define UCC_TASK_THREAD_MODE(_task) (UCC_TASK_CORE_CTX(_task)->thread_mode)
 
-/* Check if the task is part of a CL hier team */
-static inline int ucc_coll_task_is_cl_hier(const ucc_coll_task_t *task)
+/* Check if the task runs on a TL team that is a CL subgroup
+   (e.g. created by cl/hier) */
+static inline int ucc_coll_task_is_subgroup(const ucc_coll_task_t *task)
 {
-    return task && task->team && (task->team->params.scope == UCC_CL_HIER);
+    return task && task->team &&
+           (task->team->params.flags & UCC_BASE_TEAM_FLAG_SUBGROUP);
 }
 
 #endif

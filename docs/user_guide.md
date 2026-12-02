@@ -107,6 +107,27 @@ UCC is extensible so vendors can provide additional TLs. For example the UCC bin
 with [HPC-X](https://developer.nvidia.com/networking/hpc-x) add the `shm` TL with optimized
 CPU shared memory collectives.
 
+### Adding a vendor CL
+
+Vendors can also add a CL (collective layer) component:
+
+1. Copy `src/components/cl/example` to `src/components/cl/<name>` and rename the
+   `cl_example` / `CL_EXAMPLE` symbols, the library name, and the `configure.m4`
+   entries to `<name>`.
+2. Pick a default score not used by another CL (in-tree: basic=10, hier=50,
+   doca_urom=100; the example template uses 5). UCC refuses to start if two CLs share a default score.
+3. When creating TL teams, set `scope` from the CL context
+   (`ctx->super.scope`). Scopes are assigned by UCC at context creation;
+   never hard-code them. If a TL team covers only a subgroup of the UCC team,
+   set `UCC_BASE_TEAM_FLAG_SUBGROUP` in its params `flags`.
+4. Run `./autogen.sh` and configure. All CLs are built by default; use
+   `--with-cls=<list>` to restrict. (`cl/example` itself is a template and is
+   never built.)
+5. Select it at runtime with `UCC_CLS=<name>` or `UCC_CLS=basic,<name>`.
+
+The CL must be installed on every node of a job (the same requirement as TLs).
+At most 7 CLs can be active in one UCC context.
+
 UCC exposes environment variables to tune CL and TL selection and behavior. The list of all
 environment variables with a description is available from `ucc_info`:
 

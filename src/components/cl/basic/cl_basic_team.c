@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -34,12 +34,14 @@ UCC_CLASS_INIT_FUNC(ucc_cl_basic_team_t, ucc_base_context_t *cl_context,
         cl_error(cl_context->lib, "failed to allocate team req multiple");
         goto err;
     }
+    ucc_assert(ctx->super.scope >= 0);
     for (i = 0; i < n_tl_ctxs; i++) {
         memcpy(&self->team_create_req->descs[i].param, params,
                sizeof(ucc_base_team_params_t));
         self->team_create_req->descs[i].ctx            = ctx->super.tl_ctxs[i];
-        self->team_create_req->descs[i].param.scope    = UCC_CL_BASIC;
+        self->team_create_req->descs[i].param.scope    = ctx->super.scope;
         self->team_create_req->descs[i].param.scope_id = 0;
+        self->team_create_req->descs[i].param.flags    = 0;
     }
     self->team_create_req->n_teams = n_tl_ctxs;
 

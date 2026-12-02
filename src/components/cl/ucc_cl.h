@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -10,7 +10,6 @@
 #define UCC_CL_H_
 
 #include "components/base/ucc_base_iface.h"
-#include "ucc_cl_type.h"
 #include "utils/ucc_parser.h"
 #include "core/ucc_context.h"
 
@@ -59,9 +58,10 @@ ucc_status_t ucc_cl_lib_config_read(ucc_cl_iface_t *iface,
                                     const char *full_prefix,
                                     ucc_cl_lib_config_t **cl_config);
 
+/* CL components are identified by name (super.name). They are loaded from
+   libucc_cl_<name>.so and selected with UCC_CLS=<name>[,<name>...] | all. */
 typedef struct ucc_cl_iface {
     ucc_component_iface_t          super;
-    ucc_cl_type_t                  type;
     ucc_config_global_list_entry_t cl_lib_config;
     ucc_config_global_list_entry_t cl_context_config;
     ucc_base_lib_iface_t           lib;
@@ -84,6 +84,7 @@ typedef struct ucc_cl_context {
     ucc_base_context_t super;
     ucc_tl_context_t **tl_ctxs;
     unsigned           n_tl_ctxs;
+    int                scope; /* TL team scope slot, assigned at ctx create */
 } ucc_cl_context_t;
 UCC_CLASS_DECLARE(ucc_cl_context_t, const ucc_cl_context_config_t *,
                   ucc_context_t *);
@@ -100,12 +101,8 @@ typedef struct ucc_cl_lib_attr {
     ucc_config_names_array_t *tls_forced;
 } ucc_cl_lib_attr_t;
 
-#define UCC_CL_IFACE_DECLARE(_name, _NAME)                              \
-    UCC_BASE_IFACE_DECLARE(CL_, cl_, _name, _NAME)                      \
-        __attribute__((constructor)) static void ucc_cl_ ## _name ##    \
-        _iface_construct(void) {                                        \
-        ucc_cl_ ## _name .super.type = UCC_CL_ ## _NAME;                \
-    }                                                                   \
+#define UCC_CL_IFACE_DECLARE(_name, _NAME)                                     \
+    UCC_BASE_IFACE_DECLARE(CL_, cl_, _name, _NAME)
 
 #define UCC_CL_CTX_IFACE(_cl_ctx)                                              \
     (ucc_derived_of((_cl_ctx)->super.lib, ucc_cl_lib_t))->iface

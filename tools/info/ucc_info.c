@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2001-2020, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2001-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -153,7 +153,7 @@ int main(int argc, char **argv)
     status = ucc_init(&params, config, &lib);
     ucc_lib_config_release(config);
     if (UCC_OK != status) {
-        return 0;
+        return -1;
     }
 
     if (print_opts & PRINT_VERSION) {

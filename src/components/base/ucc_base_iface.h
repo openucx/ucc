@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -145,16 +145,28 @@ typedef struct ucc_base_context_iface {
                               void **pack_buffer);
 } ucc_base_context_iface_t;
 
+/* Scope value reserved for the core/service team. CL contexts get scopes
+   0..UCC_TEAM_SCOPE_MAX_CLS-1, assigned at context create (see
+   ucc_context_assign_cl_scopes). Must fit UCC_TL_UCP_SCOPE_BITS (3). */
+#define UCC_TEAM_SCOPE_CORE    7
+#define UCC_TEAM_SCOPE_MAX_CLS 7
+
+/* ucc_base_team_params_t.flags */
+#define UCC_BASE_TEAM_FLAG_SUBGROUP                                            \
+    UCC_BIT(0) /* TL team is a subgroup created                                \
+                  by a CL that splits the core                                 \
+                  team */
 
 typedef struct ucc_base_team_params {
     ucc_team_params_t params;
-    int               scope; /* Scope that allocates the team. When TL team is created
-                                the scope would be a CL_TYPE. This provides a separation
-                                of teams created from different CLs with the same TL_TYPE */
+    int               scope;    /* Scope that allocates the team: the owning CL
+                                   context's scope slot, or UCC_TEAM_SCOPE_CORE for
+                                   the core/service team */
     int               scope_id; /* The id of the base_team in the specified scope. Use case:
                                    a single CL team (e.g. basic) creates multiple TL teams
                                    of the same type (e.g. several tl_ucp teams). In this
                                    case CL would give those teams different scope_id. */
+    uint32_t flags;             /* UCC_BASE_TEAM_FLAG_* */
     ucc_rank_t        rank; /* Rank of a calling process in the TL/CL team. It is a uniq
                                process identifier within a team (not job) but it has the
                                property: it is always contig and in the range [0, team_size).*/
@@ -240,37 +252,42 @@ typedef struct ucc_base_coll_alg_info {
         .table = ucc_##_f##_name##_##_cfg##_config_table,                      \
         .size  = sizeof(ucc_##_f##_name##_##_cfg##_config_t)}
 
-#define UCC_BASE_IFACE_DECLARE(_F, _f, _name, _NAME)                           \
-    ucc_##_f##_name##_iface_t ucc_##_f##_name = {                              \
-        UCC_IFACE_CFG(_F, _f, lib, _name, _NAME),                              \
-        UCC_IFACE_CFG(_F, _f, context, _name, _NAME),                          \
-        .super.super.score = UCC_##_F##_NAME##_DEFAULT_SCORE,                  \
-        .super.super.name  = UCC_PP_MAKE_STRING(_name),                        \
-        .super.lib.init    = UCC_CLASS_NEW_FUNC_NAME(ucc_##_f##_name##_lib_t), \
-        .super.lib.finalize =                                                  \
-            UCC_CLASS_DELETE_FUNC_NAME(ucc_##_f##_name##_lib_t),               \
-        .super.lib.get_attr       = ucc_##_f##_name##_get_lib_attr,            \
-        .super.lib.get_properties = ucc_##_f##_name##_get_lib_properties,      \
-        .super.context.create =                                                \
-            UCC_CLASS_NEW_FUNC_NAME(ucc_##_f##_name##_context_t),              \
-        .super.context.create_epilog = NULL,                                   \
-        .super.context.destroy =                                               \
-            UCC_CLASS_DELETE_FUNC_NAME(ucc_##_f##_name##_context_t),           \
-        .super.context.get_attr = ucc_##_f##_name##_get_context_attr,          \
-        .super.context.mem_map = ucc_##_f##_name##_mem_map,                    \
-        .super.context.mem_unmap = ucc_##_f##_name##_mem_unmap,                \
-        .super.context.memh_pack = ucc_##_f##_name##_memh_pack,                \
-        .super.team.create_post =                                              \
-            UCC_CLASS_NEW_FUNC_NAME(ucc_##_f##_name##_team_t),                 \
-        .super.team.create_test = ucc_##_f##_name##_team_create_test,          \
-        .super.team.destroy     = ucc_##_f##_name##_team_destroy,              \
-        .super.team.get_scores  = ucc_##_f##_name##_team_get_scores,           \
-        .super.coll.init        = ucc_##_f##_name##_coll_init,                 \
-        .super.alg_info         = {NULL}};                                     \
-    UCC_CONFIG_REGISTER_TABLE_ENTRY(&ucc_##_f##_name.super._f##lib_config,     \
-                                    &ucc_config_global_list);                  \
-    UCC_CONFIG_REGISTER_TABLE_ENTRY(&ucc_##_f##_name.super._f##context_config, \
-                                    &ucc_config_global_list)
+/* Also exports ucc_<f><name>_abi_version (UCC_COMPONENT_ABI_VERSION) so the
+   loader can reject modules built against an incompatible layout. The literal
+   "_abi_version" suffix must match UCC_COMPONENT_ABI_VERSION_SUFFIX. (It is a
+   literal, not a macro, because ## would suppress macro expansion.) */
+#define UCC_BASE_IFACE_DECLARE(_F, _f, _name, _NAME)                              \
+    unsigned long ucc_##_f##_name##_abi_version = UCC_COMPONENT_ABI_VERSION;      \
+    ucc_##_f##_name##_iface_t ucc_##_f##_name   = {                               \
+        UCC_IFACE_CFG(_F, _f, lib, _name, _NAME),                               \
+        UCC_IFACE_CFG(_F, _f, context, _name, _NAME),                           \
+          .super.super.score  = UCC_##_F##_NAME##_DEFAULT_SCORE,                  \
+          .super.super.name   = UCC_PP_MAKE_STRING(_name),                        \
+          .super.lib.init     = UCC_CLASS_NEW_FUNC_NAME(ucc_##_f##_name##_lib_t), \
+          .super.lib.finalize = UCC_CLASS_DELETE_FUNC_NAME(                       \
+            ucc_##_f##_name##_lib_t),                                           \
+          .super.lib.get_attr       = ucc_##_f##_name##_get_lib_attr,             \
+          .super.lib.get_properties = ucc_##_f##_name##_get_lib_properties,       \
+          .super.context.create     = UCC_CLASS_NEW_FUNC_NAME(                    \
+            ucc_##_f##_name##_context_t),                                   \
+          .super.context.create_epilog = NULL,                                    \
+          .super.context.destroy       = UCC_CLASS_DELETE_FUNC_NAME(              \
+            ucc_##_f##_name##_context_t),                                 \
+          .super.context.get_attr  = ucc_##_f##_name##_get_context_attr,          \
+          .super.context.mem_map   = ucc_##_f##_name##_mem_map,                   \
+          .super.context.mem_unmap = ucc_##_f##_name##_mem_unmap,                 \
+          .super.context.memh_pack = ucc_##_f##_name##_memh_pack,                 \
+          .super.team.create_post  = UCC_CLASS_NEW_FUNC_NAME(                     \
+            ucc_##_f##_name##_team_t),                                         \
+          .super.team.create_test = ucc_##_f##_name##_team_create_test,           \
+          .super.team.destroy     = ucc_##_f##_name##_team_destroy,               \
+          .super.team.get_scores  = ucc_##_f##_name##_team_get_scores,            \
+          .super.coll.init        = ucc_##_f##_name##_coll_init,                  \
+          .super.alg_info         = {NULL}};                                              \
+    UCC_CONFIG_REGISTER_TABLE_ENTRY(                                              \
+        &ucc_##_f##_name.super._f##lib_config, &ucc_config_global_list);          \
+    UCC_CONFIG_REGISTER_TABLE_ENTRY(                                              \
+        &ucc_##_f##_name.super._f##context_config, &ucc_config_global_list)
 
 #define ucc_base_log(_lib, _level, fmt, ...)                           \
     ucc_log_component(_level, &(_lib)->log_component, fmt,             \
