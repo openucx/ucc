@@ -305,8 +305,10 @@ ucc_status_t ucc_tl_mlx5_remove_shared_ctx_pd(ucc_tl_mlx5_context_t *ctx)
     if (ctx->shared_pd && ctx->is_imported) {
         ibv_unimport_pd(ctx->shared_pd);
     }
-    ucc_tl_mlx5_context_barrier(&UCC_TL_CTX_OOB(ctx),
-                                ctx->super.super.ucc_context, lib);
+    if (UCC_TL_CTX_HAS_OOB(ctx)) {
+        ucc_tl_mlx5_context_barrier(&UCC_TL_CTX_OOB(ctx),
+                                    ctx->super.super.ucc_context, lib);
+    }
     if (ctx->shared_pd && !ctx->is_imported) {
         err = ibv_dealloc_pd(ctx->shared_pd);
         if (err) {

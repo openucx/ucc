@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -467,6 +467,8 @@ err:
         tl_lib->iface->context.destroy(&ctx->tl_ctx[i]->super);
     }
     ucc_free(ctx->tl_ctx);
+    ctx->tl_ctx   = NULL;
+    ctx->n_tl_ctx = 0;
     return status;
 }
 
@@ -1067,7 +1069,7 @@ ucc_status_t ucc_context_create_proc_info(
     if (0 == ctx->n_cl_ctx) {
         ucc_error("no CL context created in ucc_context_create");
         status = UCC_ERR_NO_MESSAGE;
-        goto error_ctx;
+        goto error_ctx_create;
     }
 
     /* Initialize ctx thread mode:
@@ -1150,7 +1152,7 @@ ucc_status_t ucc_context_create_proc_info(
                 if (ucc_tl_is_required(lib, tl_lib->iface, 1)) {
                     ucc_error("ctx create epilog for %s failed with status: %s",
                               tl_lib->iface->super.name, ucc_status_string(status));
-                    goto error_ctx_create_epilog;
+                    goto error_ctx_create;
                 } else {
                     ucc_debug("ctx create epilog for %s failed with status: %s",
                               tl_lib->iface->super.name, ucc_status_string(status));
@@ -1171,7 +1173,7 @@ ucc_status_t ucc_context_create_proc_info(
     if (0 == created_ctx_counter) {
         ucc_error("no TL context created");
         status = UCC_ERR_NO_RESOURCE;
-        goto error_ctx_create_epilog;
+        goto error_ctx_create;
     }
 
     ucc_debug("created ucc context %p for lib %s: type %s, thread mode %s, oob %s, num eps %d, num ppn %d",
@@ -1184,19 +1186,43 @@ ucc_status_t ucc_context_create_proc_info(
     *context = ctx;
     return UCC_OK;
 
-error_ctx_create_epilog:
-    for (j = 0; j < created_ctx_counter; j++) {
-        tl_ctx = ctx->tl_ctx[j];
-        tl_lib = ucc_derived_of(tl_ctx->super.lib, ucc_tl_lib_t);
-        tl_lib->iface->context.destroy(&tl_ctx->super);
-    }
 error_ctx_create:
     for (i = 0; i < ctx->n_cl_ctx; i++) {
-        config->cl_cfgs[i]->cl_lib->iface->context.destroy(
-            &ctx->cl_ctx[i]->super);
+        cl_lib = ucc_derived_of(ctx->cl_ctx[i]->super.lib, ucc_cl_lib_t);
+        cl_lib->iface->context.destroy(&ctx->cl_ctx[i]->super);
     }
     ucc_free(ctx->cl_ctx);
 error_ctx:
+    /* No peer runs the matching OOB teardown of a failed create */
+    ctx->params.mask &= ~UCC_CONTEXT_PARAM_FIELD_OOB;
+    for (i = 0; i < ctx->n_tl_ctx; i++) {
+        tl_ctx = ctx->tl_ctx[i];
+        if ((ctx->service_team != NULL) && (tl_ctx == ctx->service_ctx)) {
+            /* Destroyed last, as in ucc_context_destroy */
+            continue;
+        }
+        tl_lib = ucc_derived_of(tl_ctx->super.lib, ucc_tl_lib_t);
+        tl_lib->iface->context.destroy(&tl_ctx->super);
+    }
+    if (ctx->service_team != NULL) {
+        while (UCC_INPROGRESS ==
+               UCC_TL_CTX_IFACE(ctx->service_ctx)
+                   ->team.destroy(&ctx->service_team->super)) {
+            ucc_context_progress(ctx);
+        }
+        ucc_tl_context_put(ctx->service_ctx);
+        tl_lib = ucc_derived_of(ctx->service_ctx->super.lib, ucc_tl_lib_t);
+        tl_lib->iface->context.destroy(&ctx->service_ctx->super);
+    }
+    ucc_free(ctx->tl_ctx);
+    ucc_free(ctx->all_tls.names);
+    if (ctx->pq != NULL) {
+        ucc_progress_queue_finalize(ctx->pq);
+    }
+    ucc_config_names_array_free(&ctx->net_devices);
+    if (ctx->attr.mask & UCC_CONTEXT_ATTR_FIELD_CTX_ADDR) {
+        ucc_free(ctx->attr.ctx_addr);
+    }
     ucc_context_topo_cleanup(ctx->topo);
     ctx->topo = NULL;
     ucc_free(ctx->addr_storage.storage);
