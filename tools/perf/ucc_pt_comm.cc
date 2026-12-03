@@ -9,6 +9,7 @@
 #include "ucc_pt_rocm.h"
 extern "C" {
 #include "utils/ucc_coll_utils.h"
+#include "utils/ucc_log.h"
 #include "components/mc/ucc_mc.h"
 }
 
@@ -262,27 +263,49 @@ ucc_status_t ucc_pt_comm::finalize()
     return UCC_OK;
 }
 
+/* Runs a blocking host-memory service collective (barrier between
+ * iterations, result aggregation, setup exchanges) on the team under test. */
+ucc_status_t ucc_pt_comm::run_service_coll(ucc_coll_args_t *args)
+{
+    ucc_coll_req_h req;
+    ucc_status_t   st, st_fin;
+
+    st = ucc_collective_init(args, &req, team);
+    if (st != UCC_OK) {
+        if (st == UCC_ERR_NOT_SUPPORTED && get_rank() == 0) {
+            std::cerr << "UCC perftest error: host memory "
+                      << ucc_coll_type_str(args->coll_type)
+                      << " is not supported by the selected TLs, perftest "
+                         "requires it for synchronization and result "
+                         "aggregation (e.g. add \"ucp\" to UCC_TLS)"
+                      << std::endl;
+        }
+        return st;
+    }
+    st = ucc_collective_post(req);
+    if (st == UCC_OK) {
+        do {
+            ucc_context_progress(context);
+            st = ucc_collective_test(req);
+        } while (st == UCC_INPROGRESS);
+    }
+    st_fin = ucc_collective_finalize(req);
+    return (st != UCC_OK) ? st : st_fin;
+}
+
 ucc_status_t ucc_pt_comm::barrier()
 {
     ucc_coll_args_t args;
-    ucc_coll_req_h req;
 
-    args.mask = 0;
+    args.mask      = 0;
     args.coll_type = UCC_COLL_TYPE_BARRIER;
-    ucc_collective_init(&args, &req, team);
-    ucc_collective_post(req);
-    do {
-        ucc_context_progress(context);
-    } while (ucc_collective_test(req) == UCC_INPROGRESS);
-    ucc_collective_finalize(req);
-    return UCC_OK;
+    return run_service_coll(&args);
 }
 
 ucc_status_t ucc_pt_comm::allreduce(void* in, void* out, size_t size,
                                     ucc_reduction_op_t op, ucc_datatype_t dt)
 {
     ucc_coll_args_t args;
-    ucc_coll_req_h req;
 
     args.mask                 = 0;
     args.coll_type            = UCC_COLL_TYPE_ALLREDUCE;
@@ -295,21 +318,12 @@ ucc_status_t ucc_pt_comm::allreduce(void* in, void* out, size_t size,
     args.dst.info.count       = size;
     args.dst.info.datatype    = dt;
     args.dst.info.mem_type    = UCC_MEMORY_TYPE_HOST;
-
-    ucc_collective_init(&args, &req, team);
-    ucc_collective_post(req);
-
-    do {
-        ucc_context_progress(context);
-    } while (ucc_collective_test(req) == UCC_INPROGRESS);
-    ucc_collective_finalize(req);
-    return UCC_OK;
+    return run_service_coll(&args);
 }
 
 ucc_status_t ucc_pt_comm::bcast(void *data, size_t size, int root)
 {
     ucc_coll_args_t args;
-    ucc_coll_req_h req;
 
     args.mask              = 0;
     args.coll_type         = UCC_COLL_TYPE_BCAST;
@@ -318,16 +332,7 @@ ucc_status_t ucc_pt_comm::bcast(void *data, size_t size, int root)
     args.src.info.datatype = UCC_DT_INT8;
     args.src.info.mem_type = UCC_MEMORY_TYPE_HOST;
     args.root              = root;
-
-    ucc_collective_init(&args, &req, team);
-    ucc_collective_post(req);
-
-    do {
-        ucc_context_progress(context);
-    } while (ucc_collective_test(req) == UCC_INPROGRESS);
-
-    ucc_collective_finalize(req);
-    return UCC_OK;
+    return run_service_coll(&args);
 }
 
 void *ucc_pt_comm::get_onesided_buf()
