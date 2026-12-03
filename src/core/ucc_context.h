@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -13,6 +13,9 @@
 #include "utils/ucc_spinlock.h"
 #include "utils/ucc_proc_info.h"
 #include "components/topo/ucc_topo.h"
+
+/* Forward declaration, so context callers need not see the cache */
+typedef struct ucc_team_cache ucc_team_cache_t;
 
 #define UCC_MEM_MAP_TL_NAME_LEN 8
 
@@ -28,7 +31,7 @@ typedef unsigned (*ucc_context_progress_fn_t)(void *progress_arg);
 typedef struct ucc_team_id_pool {
     uint64_t      *pool;
     uint32_t       pool_size;
-    ucc_spinlock_t lock; /* guards the local half of pool */
+    ucc_spinlock_t lock; /* guards local word updates and the snapshot copy */
 } ucc_team_id_pool_t;
 
 typedef struct ucc_context_id {
@@ -85,7 +88,9 @@ typedef struct ucc_context {
     ucc_context_topo_t      *topo;
     uint64_t                 cl_flags;
     ucc_tl_team_t           *service_team;
+    int                      service_tl_failed; /* TL/UCP ctx create failed */
     int32_t                  throttle_progress;
+    ucc_team_cache_t        *team_cache;
 } ucc_context_t;
 
 typedef struct ucc_context_config {
@@ -95,6 +100,14 @@ typedef struct ucc_context_config {
     int                       n_cl_cfg;
     int                       n_tl_cfg;
     uint32_t                  team_ids_pool_size;
+    uint32_t                  team_cache_enable;
+    uint32_t                  team_cache_max_size;
+    uint32_t                  team_cache_eviction;
+    uint32_t                  team_cache_disable_linear_check;
+    uint32_t                  team_cache_dump_stats;
+    uint32_t                  team_cache_derived;
+    uint32_t                  team_cache_reseat;
+    uint32_t                  team_cache_agreement;
     uint32_t                  estimated_num_eps;
     uint32_t                  estimated_num_ppn;
     uint32_t                  lock_free_progress_q;

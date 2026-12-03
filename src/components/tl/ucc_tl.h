@@ -67,6 +67,13 @@ typedef struct ucc_tl_service_coll {
     void         (*update_id)(ucc_base_team_t *team, uint16_t id);
 } ucc_tl_service_coll_t;
 
+/* Team cache capabilities common to the TL teams; NULL entries are skipped */
+unsigned ucc_tl_teams_cache_caps(ucc_tl_team_t **teams, unsigned n_teams);
+
+/* Moves the TL teams to @id; requires UCC_TEAM_CACHE_CAP_RESEAT from above */
+void ucc_tl_teams_update_id(ucc_tl_team_t **teams, unsigned n_teams,
+                            uint16_t id);
+
 typedef struct ucc_tl_coll_plugin_iface {
     ucc_component_iface_t          super;
     ucs_config_global_list_entry_t config;

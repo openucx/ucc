@@ -195,6 +195,105 @@ which of those TLs with the highest score is selected.
 
 Tuning UCC heuristics is also possible with the UCC configuration file (`ucc.conf`). This file provides a unified way of tailoring the behavior of UCC components - CLs, TLs, and ECs. It can contain any UCC variables of the format `VAR = VALUE`, e.g. `UCC_TL_NCCL_TUNE=allreduce:cuda:inf#alltoall:0` to force NCCL allreduce for "cuda" buffers and disable NCCL for alltoall. See [`contrib/ucc.conf`](../contrib/ucc.conf) for an example and the [FAQ](https://github.com/openucx/ucc/wiki/FAQ#13-ucc-configuration-file-and-priority) for further details.
 
+## Team (communicator) caching
+
+Creating a team costs an address exchange, a team id and the initialization of
+every CL and TL. With the team cache on, a destroyed team is retained and reused
+by a later create with the same membership. The feature is experimental and off
+by default (`UCC_TEAM_CACHE_ENABLE=n`).
+
+Two cases are covered:
+
+- **Reuse of a destroyed team.** A create whose members, member order, flags
+  and team id match a retained team takes that team over as it is. This is the
+  create, use, free, create-again pattern of repeated `MPI_Comm_split` or
+  `MPI_Comm_create` over stable rank sets.
+- **Derived teams.** A create whose membership matches a team that is still in
+  use, as with `MPI_Comm_dup`, gets a new team with its own team id that shares
+  the membership map and topology of the existing one. Only the address
+  exchange and the topology build are saved.
+
+The same processes in a different order are a different team and are not
+reused.
+
+### Configuration
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `UCC_TEAM_CACHE_ENABLE` | `n` | Enable the team cache. |
+| `UCC_TEAM_CACHE_MAX_SIZE` | `128` | Maximum number of teams the cache of a context tracks, in use or retained. Clamped by `UCC_TEAM_IDS_POOL_SIZE`, see below. |
+| `UCC_TEAM_CACHE_EVICTION` | `fifo` | What to do when the cache is full: `fifo` evicts the oldest retained team, `lfu` the retained team that ran the fewest collectives, `none` leaves the new team uncached. |
+| `UCC_TEAM_CACHE_DERIVED` | `y` | Build derived teams. When off, a create that duplicates a team in use is a full build. |
+| `UCC_TEAM_CACHE_RESEAT` | `n` | Experimental. Reuse a retained derived team for a create with the same membership but a different team id, by moving the team to the new id. Both teams need a team id given by the caller. Needs `UCC_TEAM_CACHE_DERIVED=y`, `UCC_TEAM_CACHE_AGREEMENT=y` and a team whose CLs and TLs can all change their id (TL/UCP today). |
+| `UCC_TEAM_CACHE_AGREEMENT` | `y` | Let the members of a create agree on reuse, see below. |
+| `UCC_TEAM_CACHE_DISABLE_LINEAR_CHECK` | `n` | Trust the 64 bit membership hash and skip the member by member compare. A hash collision would then reuse the wrong team. |
+| `UCC_TEAM_CACHE_DUMP_STATS` | `n` | Log lookups, hits, misses, inserts and evictions when the context is destroyed. |
+
+A retained team keeps its team id. `UCC_TEAM_CACHE_MAX_SIZE` is therefore
+clamped to the size of the id pool (`UCC_TEAM_IDS_POOL_SIZE` times 64) minus a
+small reserve. The default pool of 32 (2048 ids) allows a cache of about 2000
+teams; raise `UCC_TEAM_IDS_POOL_SIZE` only for a larger one.
+
+### Requirements and limits
+
+- A team is cacheable only when the create passes
+  `UCC_TEAM_PARAM_FIELD_EP_MAP` and none of the `ORDERING`,
+  `OUTSTANDING_COLLS`, `SYNC_TYPE`, `P2P_CONN`, `MEM_PARAMS` and `EP_LIST`
+  fields. A team created with a requested id above 32751 is not cached.
+- **The team cache variables must have the same values on every rank.** A rank
+  with different settings does not take part in the agreement its peers wait
+  for, and the create hangs. Set them in the launcher environment or in
+  `ucc.conf`, not per rank.
+- A team that is destroyed while persistent collective requests
+  (`UCC_COLL_ARGS_FLAG_PERSISTENT`) are still initialized on it is destroyed
+  and not retained. Finalize those requests before destroying the team.
+- A TL can refuse to have a team retained, which takes effect with the
+  agreement on. TL/NCCL does so after a collective failed on its communicator.
+- With `UCC_THREAD_MULTIPLE`, a team may be destroyed while another thread
+  creates one. Two team creates on one context must not overlap between
+  threads.
+
+### Agreement between ranks
+
+Every rank decides from its own cache whether a create can reuse a team, and
+the caches of two ranks can differ, for example after an eviction on one of
+them. With `UCC_TEAM_CACHE_AGREEMENT=y` the members of a cacheable create run
+one small allreduce first and reuse a team only when all of them can; otherwise
+all of them build a new team. This keeps reuse safe when teams overlap.
+
+- The agreement uses the context service team. When the configuration rules
+  that team out (no context OOB, a context of one process,
+  `UCC_INTERNAL_OOB=0`, TL/UCP not enabled), the cache is switched off for the context. When
+  creating it fails at run time, `ucc_context_create` fails.
+- Creates that pass a non-zero `UCC_TEAM_PARAM_FIELD_ID` may be in flight at the same
+  time in any order. Creates without it that overlap in members and in time
+  must be posted in the same order on every member.
+- If the agreement itself fails, `ucc_team_create_test` returns the error.
+  The handle then belongs to the caller: pass it to `ucc_team_destroy` and do
+  not test it again. The other members keep waiting for the failed rank, so
+  treat the error as fatal for the job.
+
+`UCC_TEAM_CACHE_AGREEMENT=n` removes the allreduce. It is safe only when every
+rank creates and destroys the same teams in the same order; the cache then
+never evicts and never moves a team to a new id.
+
+### Example
+
+```bash
+export UCC_TEAM_CACHE_ENABLE=y
+export UCC_TEAM_CACHE_MAX_SIZE=256
+export UCC_TEAM_CACHE_DUMP_STATS=y
+```
+
+With `UCC_TEAM_CACHE_DUMP_STATS=y` and `UCC_LOG_LEVEL=info` every context logs
+one line when it is destroyed:
+
+```text
+team cache stats: lookups=1000 hits=950 (95.0%) misses=50 inserts=50 evictions=0
+```
+
+A low hit rate together with many evictions means the cache is too small.
+
 ## Logging
 
 To detect if Open MPI leverages UCC for a given collective one can set `OMPI_MCA_coll_ucc_verbose=3` checking for output like
