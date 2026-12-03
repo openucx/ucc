@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * Copyright (c) Advanced Micro Devices, Inc. 2023. ALL RIGHTS RESERVED.
  *
  * See file LICENSE for terms.
@@ -63,6 +63,8 @@ static int                 show_help    = 0;
 static int                 num_tests    = 1;
 static bool                has_onesided = true;
 static bool                verbose      = false;
+static bool                recreate     = false;
+static int                 cache_skips  = -1; /* < 0: suite not requested */
 
 #if defined(HAVE_CUDA) || defined(HAVE_HIP)
 extern test_set_gpu_device_t test_gpu_set_device;
@@ -110,6 +112,8 @@ void print_help()
        "-v, --verbose\n\tlog all test cases\n\n"
        "--triggered            <value>\n\t0 - use post, 1 - use triggered post, 2 - both\n\n"
        "--local_reg            <value>\n\t0 - no local registration, 1 - local registration, 2 - both\n\n"
+       "-R, --recreate_teams\n\tcreate teams with an ep_map and an id, then destroy and create them again\n\n"
+       "-K, --team_cache_tests <n>\n\trun the team cache tests (needs UCC_TEAM_CACHE_ENABLE=y), fail if more than n skip\n\n"
        "-h, --help\n\tShow help\n";
 }
 
@@ -484,7 +488,7 @@ void print_info()
 
 void ProcessArgs(int argc, char** argv)
 {
-    const char *const short_opts  = "c:t:m:d:o:M:I:P:N:r:s:C:D:i:Z:G:ThvS:O:L:";
+    const char *const short_opts  = "c:t:m:d:o:M:I:P:N:r:s:C:D:i:Z:G:ThvS:O:L:RK:";
     const option      long_opts[] = {
                                 {"colls", required_argument, nullptr, 'c'},
                                 {"teams", required_argument, nullptr, 't'},
@@ -509,6 +513,8 @@ void ProcessArgs(int argc, char** argv)
 #endif
                                 {"onesided", required_argument, nullptr, 'O'},
                                 {"local_registration", required_argument, nullptr, 'L'},
+                                {"recreate_teams", no_argument, nullptr, 'R'},
+                                {"team_cache_tests", required_argument, nullptr, 'K'},
                                 {"help", no_argument, nullptr, 'h'},
                                 {nullptr, no_argument, nullptr, 0}
     };
@@ -585,6 +591,12 @@ void ProcessArgs(int argc, char** argv)
             has_onesided = std::stoi(optarg);
             break;
 
+        case 'R':
+            recreate = true;
+            break;
+        case 'K':
+            cache_skips = std::stoi(optarg);
+            break;
         case 'v':
             verbose = true;
             break;
@@ -598,10 +610,16 @@ void ProcessArgs(int argc, char** argv)
     }
 }
 
+/* The report table has one row per collective type; the team-cache suite is not
+   a collective type, so it gets the trailing row. */
+#define UCC_TEST_TEAM_CACHE_ROW (ucc_ilog2(UCC_COLL_TYPE_LAST) + 1)
+
 int main(int argc, char *argv[])
 {
     int failed = 0;
-    int total_done_skipped_failed[ucc_ilog2(UCC_COLL_TYPE_LAST) + 1][4];
+    int total_done_skipped_failed[UCC_TEST_TEAM_CACHE_ROW + 1][4];
+    ucc_test_suite_result_t tc_result = {0, 0, 0};
+    ucc_context_h cache_ctx = NULL;
     std::chrono::steady_clock::time_point begin;
     int size, required, provided, completed, rank;
     UccTestMpi *test;
@@ -655,6 +673,7 @@ int main(int argc, char *argv[])
             goto test_exit;
         }
     }
+    test->set_recreate_teams(recreate);
     test->create_teams(teams);
     if (has_onesided) {
         test->create_teams(teams, true);
@@ -712,6 +731,20 @@ int main(int argc, char *argv[])
     }
     std::cout << std::flush;
 
+    /* Team-cache correctness suite, requested with --team_cache_tests; its
+       results are tallied below so that a failure fails the job and a wholly
+       skipped run is reported as skipped rather than as a pass.
+
+       The harness teams are destroyed first. They are live, cacheable and of
+       world membership, which would otherwise divert the suite's creates onto
+       the derived-from-live path and occupy the cache entries that the eviction
+       tests reason about. */
+    if (!test->teams.empty() && cache_skips >= 0) {
+        cache_ctx = test->teams[0].ctx;
+        test->destroy_teams();
+        tc_result = run_team_cache_tests(cache_ctx, rank, size);
+    }
+
     for (auto s : test->results) {
         int coll_num = ucc_ilog2(std::get<0>(s));
         switch(std::get<1>(s)) {
@@ -727,6 +760,11 @@ int main(int argc, char *argv[])
         }
         total_done_skipped_failed[coll_num][0]++;
     }
+    total_done_skipped_failed[UCC_TEST_TEAM_CACHE_ROW][0] =
+        tc_result.passed + tc_result.failed + tc_result.skipped;
+    total_done_skipped_failed[UCC_TEST_TEAM_CACHE_ROW][1] = tc_result.passed;
+    total_done_skipped_failed[UCC_TEST_TEAM_CACHE_ROW][2] = tc_result.skipped;
+    total_done_skipped_failed[UCC_TEST_TEAM_CACHE_ROW][3] = tc_result.failed;
     MPI_Iallreduce(MPI_IN_PLACE, total_done_skipped_failed,
                    sizeof(total_done_skipped_failed)/sizeof(int),
                    MPI_INT, MPI_MAX, MPI_COMM_WORLD, &req);
@@ -771,6 +809,21 @@ int main(int argc, char *argv[])
                 std::endl;
 
         }
+        if (total_done_skipped_failed[UCC_TEST_TEAM_CACHE_ROW][0] != 0) {
+            int *row = total_done_skipped_failed[UCC_TEST_TEAM_CACHE_ROW];
+
+            num_all     += row[0];
+            num_done    += row[1];
+            num_skipped += row[2];
+            num_failed  += row[3];
+            std::cout <<
+                std::setw(22) << std::left << "team_cache" <<
+                std::setw(10) << std::right << row[0] <<
+                std::setw(10) << std::right << row[1] <<
+                std::setw(10) << std::right << row[3] <<
+                std::setw(10) << std::right << row[2] <<
+                std::endl;
+        }
         std::cout <<
             " \n===== UCC MPI TEST SUMMARY =====\n" <<
             "total tests:  " << num_all << "\n" <<
@@ -791,6 +844,17 @@ int main(int argc, char *argv[])
 
         if (num_failed != 0) {
             failed = 1;
+        }
+
+        /* A team-cache suite that skips more than expected is not a pass */
+        if (total_done_skipped_failed[UCC_TEST_TEAM_CACHE_ROW][0] != 0) {
+            int *row = total_done_skipped_failed[UCC_TEST_TEAM_CACHE_ROW];
+
+            if (row[2] > cache_skips) {
+                std::cout << "\n team_cache: " << row[2] << " tests skipped, "
+                          << "at most " << cache_skips << " expected\n";
+                failed = 1;
+            }
         }
     }
 

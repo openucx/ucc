@@ -1,11 +1,14 @@
 /**
- * Copyright (c) 2022-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2022-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
 
 #include "test_mpi.h"
 #include "mpi_util.h"
+#include "core/ucc_context.h"
+#include "core/ucc_team.h"
+#include "core/ucc_team_cache.h"
 BEGIN_C_DECLS
 #include "utils/ucc_math.h"
 END_C_DECLS
@@ -14,8 +17,8 @@ END_C_DECLS
 #include <random>
 #include <pthread.h>
 
-static ucc_status_t oob_allgather(void *sbuf, void *rbuf, size_t msglen,
-                                  void *coll_info, void **req)
+ucc_status_t oob_allgather(void *sbuf, void *rbuf, size_t msglen,
+                           void *coll_info, void **req)
 {
     MPI_Comm    comm = (MPI_Comm)(uintptr_t)coll_info;
     MPI_Request request;
@@ -25,7 +28,7 @@ static ucc_status_t oob_allgather(void *sbuf, void *rbuf, size_t msglen,
     return UCC_OK;
 }
 
-static ucc_status_t oob_allgather_test(void *req)
+ucc_status_t oob_allgather_test(void *req)
 {
     MPI_Request request = (MPI_Request)(uintptr_t)req;
     int         completed;
@@ -33,7 +36,7 @@ static ucc_status_t oob_allgather_test(void *req)
     return completed ? UCC_OK : UCC_INPROGRESS;
 }
 
-static ucc_status_t oob_allgather_free(void *req)
+ucc_status_t oob_allgather_free(void *req)
 {
     return UCC_OK;
 }
@@ -130,6 +133,8 @@ UccTestMpi::UccTestMpi(int argc, char *argv[], ucc_thread_mode_t _tm,
     iterations         = 1;
     triggered          = false;
     local_registration = false;
+    recreate_teams     = false;
+    n_readopted        = 0;
 }
 
 void UccTestMpi::set_iter(int iter)
@@ -159,16 +164,41 @@ void UccTestMpi::create_teams(std::vector<ucc_test_mpi_team_t> &test_teams,
         }
         create_team(t, is_onesided);
     }
+    if (recreate_teams && !is_onesided &&
+        ((ucc_context_t *)ctx)->team_cache != NULL) {
+        int total = n_readopted;
+
+        MPI_Allreduce(MPI_IN_PLACE, &total, 1, MPI_INT, MPI_SUM,
+                      MPI_COMM_WORLD);
+        if (0 == total) {
+            std::cerr << "*** UCC TEST FAIL: team cache is enabled but no "
+                         "re-created team was adopted from it\n";
+            MPI_Abort(MPI_COMM_WORLD, -1);
+        }
+        if (0 == rank) {
+            std::cout << "re-created teams adopted from the team cache: "
+                      << total << " (summed over ranks)\n";
+        }
+    }
 }
 
-UccTestMpi::~UccTestMpi()
+/* Destroy every harness team; safe to call more than once. The team-cache
+   suite runs on a context that must not hold unrelated live teams. */
+void UccTestMpi::destroy_teams()
 {
     for (auto &t : teams) {
         destroy_team(t);
     }
+    teams.clear();
     for (auto &t : onesided_teams) {
         destroy_team(t);
     }
+    onesided_teams.clear();
+}
+
+UccTestMpi::~UccTestMpi()
+{
+    destroy_teams();
     if (onesided_buffers[0]) {
         for (auto i = 0; i < UCC_TEST_N_MEM_SEGMENTS; i++) {
             ucc_free(onesided_buffers[i]);
@@ -180,17 +210,20 @@ UccTestMpi::~UccTestMpi()
     UCC_CHECK(ucc_finalize(lib));
 }
 
-ucc_team_h UccTestMpi::create_ucc_team(MPI_Comm comm, bool is_onesided)
+ucc_team_h ucc_test_create_team(ucc_context_h ctx, MPI_Comm comm,
+                                const ucc_ep_map_t *ep_map, uint64_t ext_id,
+                                bool work_buffer)
 {
-    ucc_context_h     team_ctx = ctx;
-    int               rank, size;
+    int               rank, size, tmp, completed;
     ucc_team_h        team;
     ucc_team_params_t team_params;
     ucc_status_t      status;
+    MPI_Request       req;
+
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
 
-    /* Create UCC TEAM for comm world */
+    memset(&team_params, 0, sizeof(team_params));
     team_params.mask               = UCC_TEAM_PARAM_FIELD_EP       |
         UCC_TEAM_PARAM_FIELD_EP_RANGE |
         UCC_TEAM_PARAM_FIELD_OOB;
@@ -203,19 +236,25 @@ ucc_team_h UccTestMpi::create_ucc_team(MPI_Comm comm, bool is_onesided)
     team_params.ep            = rank;
     team_params.ep_range      = UCC_COLLECTIVE_EP_RANGE_CONTIG;
 
-    if (is_onesided) {
+    /* Optional fields: only the team-cache tests exercise these. */
+    if (ep_map) {
+        team_params.mask  |= UCC_TEAM_PARAM_FIELD_EP_MAP;
+        team_params.ep_map = *ep_map;
+    }
+    if (ext_id != 0) {
+        team_params.mask |= UCC_TEAM_PARAM_FIELD_ID;
+        team_params.id    = ext_id;
+    }
+    if (work_buffer) {
         team_params.mask |= UCC_TEAM_PARAM_FIELD_FLAGS;
         team_params.flags = UCC_TEAM_FLAG_COLL_WORK_BUFFER;
-        team_ctx          = onesided_ctx;
     }
-    UCC_CHECK(ucc_team_create_post(&team_ctx, 1, &team_params, &team));
+    UCC_CHECK(ucc_team_create_post(&ctx, 1, &team_params, &team));
 
-    MPI_Request req;
-    int tmp;
-    int completed;
+    /* Keep MPI progressing while UCC drives the OOB allgather. */
     MPI_Irecv(&tmp, 1, MPI_INT, rank, 123, comm, &req);
     while (UCC_INPROGRESS == (status = ucc_team_create_test(team))) {
-        ucc_context_progress(team_ctx);
+        ucc_context_progress(ctx);
         MPI_Test(&req, &completed, MPI_STATUS_IGNORE);
     };
     MPI_Send(&tmp, 1, MPI_INT, rank, 123, comm);
@@ -223,6 +262,81 @@ ucc_team_h UccTestMpi::create_ucc_team(MPI_Comm comm, bool is_onesided)
     if (status < 0) {
         std::cerr << "*** UCC TEST FAIL: ucc_team_create_test failed\n";
         MPI_Abort(MPI_COMM_WORLD, -1);
+    }
+    return team;
+}
+
+ucc_team_h UccTestMpi::create_ucc_team(MPI_Comm comm, bool is_onesided)
+{
+    return ucc_test_create_team(is_onesided ? onesided_ctx : ctx, comm, NULL, 0,
+                                is_onesided);
+}
+
+/* Create @comm's team with an EP_MAP and an id, as Open MPI does, destroy it
+   and create it again, so that the tests run on a team adopted from the cache. */
+ucc_team_h UccTestMpi::create_recreated_team(ucc_test_mpi_team_t t,
+                                             MPI_Comm comm)
+{
+    ucc_team_cache_t       *cache  = ((ucc_context_t *)ctx)->team_cache;
+    uint64_t                ext_id = (uint64_t)t + 1;
+    uint64_t                hits = 0, inserts = 0;
+    bool                    cached;
+    int                     size, i;
+    MPI_Group               group, world_group;
+    ucc_ep_map_t            map;
+    ucc_team_h              team;
+    ucc_status_t            status;
+
+    MPI_Comm_size(comm, &size);
+    std::vector<int> ranks(size), world_ranks(size);
+
+    /* An uncached team keeps pointing at the caller's map, so it must stay */
+    team_ctx_ranks.push_back(std::vector<ucc_rank_t>(size));
+    std::vector<ucc_rank_t> &ctx_ranks = team_ctx_ranks.back();
+
+    /* The context OOB is MPI_COMM_WORLD, so a ctx rank is a world rank */
+    for (i = 0; i < size; i++) {
+        ranks[i] = i;
+    }
+    MPI_Comm_group(comm, &group);
+    MPI_Comm_group(MPI_COMM_WORLD, &world_group);
+    MPI_Group_translate_ranks(group, size, ranks.data(), world_group,
+                              world_ranks.data());
+    MPI_Group_free(&group);
+    MPI_Group_free(&world_group);
+    for (i = 0; i < size; i++) {
+        ctx_ranks[i] = (ucc_rank_t)world_ranks[i];
+    }
+    memset(&map, 0, sizeof(map));
+    map.type            = UCC_EP_MAP_ARRAY;
+    map.ep_num          = size;
+    map.array.map       = ctx_ranks.data();
+    map.array.elem_size = sizeof(ucc_rank_t);
+
+    team   = ucc_test_create_team(ctx, comm, &map, ext_id, false);
+    cached = (cache != NULL) &&
+             (team->cache_state == UCC_TEAM_CACHE_STATE_LIVE);
+    if (cached) {
+        hits    = cache->stats.hits;
+        inserts = cache->stats.inserts;
+    }
+    while (UCC_INPROGRESS == (status = ucc_team_destroy(team))) {
+        ucc_context_progress(ctx);
+    }
+    if (UCC_OK != status) {
+        std::cerr << "*** UCC TEST FAIL: ucc_team_destroy failed\n";
+        MPI_Abort(MPI_COMM_WORLD, -1);
+    }
+    team = ucc_test_create_team(ctx, comm, &map, ext_id, false);
+    if (cached) {
+        /* A lost vote also books the hit, but then rebuilds and re-inserts */
+        if (cache->stats.hits != hits + 1 || cache->stats.inserts != inserts ||
+            team->cache_state != UCC_TEAM_CACHE_STATE_LIVE) {
+            std::cerr << "*** UCC TEST FAIL: team " << team_str(t)
+                      << " was rebuilt instead of adopted from the cache\n";
+            MPI_Abort(MPI_COMM_WORLD, -1);
+        }
+        n_readopted++;
     }
     return team;
 }
@@ -237,7 +351,8 @@ void UccTestMpi::create_team(ucc_test_mpi_team_t t, bool is_onesided)
         team = create_ucc_team(comm_dup, true);
         onesided_teams.push_back(ucc_test_team_t(t, comm_dup, team, onesided_ctx));
     } else {
-        team = create_ucc_team(comm);
+        team = recreate_teams ? create_recreated_team(t, comm)
+                              : create_ucc_team(comm);
         teams.push_back(ucc_test_team_t(t, comm, team, ctx));
     }
 }
