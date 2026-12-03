@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -23,7 +23,7 @@ static inline ucc_status_t ucc_tl_ucp_get_topo(ucc_tl_ucp_team_t *team)
         return UCC_OK;
     }
 
-    status = ucc_ep_map_create_nested(&UCC_TL_CORE_TEAM(team)->ctx_map,
+    status = ucc_ep_map_create_nested(&UCC_TEAM_CTX_MAP(UCC_TL_CORE_TEAM(team)),
                                       &UCC_TL_TEAM_MAP(team),
                                       &team->ctx_map);
     if (UCC_OK != status) {

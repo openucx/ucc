@@ -381,7 +381,7 @@ ucc_status_t ucc_tl_cuda_nvls_init(
             ucc_team_t *ucc_team = UCC_TL_CORE_TEAM(team);
             ucc_rank_t  min_ppn, max_ppn;
 
-            if (!ucc_topo_is_single_nvlink_domain(ucc_team->topo)) {
+            if (!ucc_topo_is_single_nvlink_domain(UCC_TEAM_TOPO(ucc_team))) {
                 tl_warn(lib,
                         "NVLS: multinode team does not share a single NVLink "
                         "fabric domain (mismatched clique IDs, different NVL "
@@ -391,8 +391,8 @@ ucc_status_t ucc_tl_cuda_nvls_init(
                 return UCC_ERR_NOT_SUPPORTED;
             }
 
-            min_ppn = ucc_topo_min_ppn(ucc_team->topo);
-            max_ppn = ucc_topo_max_ppn(ucc_team->topo);
+            min_ppn = ucc_topo_min_ppn(UCC_TEAM_TOPO(ucc_team));
+            max_ppn = ucc_topo_max_ppn(UCC_TEAM_TOPO(ucc_team));
             if (min_ppn != max_ppn) {
                 tl_warn(lib,
                         "NVLS: non-uniform ppn across nodes "
