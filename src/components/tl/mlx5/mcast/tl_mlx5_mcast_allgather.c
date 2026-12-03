@@ -359,7 +359,7 @@ ucc_tl_mlx5_mcast_prepare_zero_copy_allgather(ucc_tl_mlx5_mcast_coll_comm_t *com
     req->concurrency_level = ucc_min(req->concurrency_level, comm->commsize);
 
     if (req->concurrency_level == 0) {
-        tl_warn(comm->lib, "not enough concurreny level to enable zcopy pipeline allgather");
+        tl_warn(comm->lib, "not enough concurrency level to enable zcopy pipeline allgather");
         tl_debug(comm->lib, "truly zero-copy allgather requires at least 2 multicast groups. "
                             "Current mcast_group_count=%d, concurrency_level=%d. "
                             "Set UCC_TL_MLX5_MCAST_GROUP_COUNT=2 or higher "
