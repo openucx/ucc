@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * Copyright (c) Meta Platforms, Inc. and affiliates. 2022.
  *
  * See file LICENSE for terms.
@@ -48,6 +48,8 @@
 #define UCC_TL_UCP_MAX_COLL_TAG   (UCC_TL_UCP_MAX_TAG - UCC_TL_UCP_RESERVED_TAGS)
 #define UCC_TL_UCP_SERVICE_TAG    (UCC_TL_UCP_MAX_COLL_TAG + 1)
 #define UCC_TL_UCP_ACTIVE_SET_TAG (UCC_TL_UCP_MAX_COLL_TAG + 2)
+/* Tags MAX_COLL_TAG+3..+7 are unused. Service teams run no regular
+   collectives, so keyed service allreduces use the coll tags there */
 #define UCC_TL_UCP_MAX_SENDER      UCC_MASK(UCC_TL_UCP_SENDER_BITS)
 #define UCC_TL_UCP_MAX_ID          UCC_MASK(UCC_TL_UCP_ID_BITS)
 

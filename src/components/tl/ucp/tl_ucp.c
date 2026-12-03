@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2025, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -352,6 +352,14 @@ ucc_status_t ucc_tl_ucp_service_allreduce(ucc_base_team_t *team, void *sbuf,
                                           ucc_subset_t      subset,
                                           ucc_coll_task_t **task);
 
+ucc_status_t ucc_tl_ucp_service_allreduce_keyed(ucc_base_team_t *team,
+                                                void *sbuf, void *rbuf,
+                                                ucc_datatype_t dt, size_t count,
+                                                ucc_reduction_op_t op,
+                                                ucc_subset_t       subset,
+                                                uint16_t           key,
+                                                ucc_coll_task_t  **task);
+
 ucc_status_t ucc_tl_ucp_service_allgather(ucc_base_team_t *team, void *sbuf,
                                           void *rbuf, size_t msgsize,
                                           ucc_subset_t      subset,
@@ -418,6 +426,8 @@ __attribute__((constructor)) static void tl_ucp_iface_init(void)
 {
     ucc_tl_ucp.super.scoll.allgather = ucc_tl_ucp_service_allgather;
     ucc_tl_ucp.super.scoll.allreduce = ucc_tl_ucp_service_allreduce;
+    ucc_tl_ucp.super.scoll.allreduce_keyed =
+        ucc_tl_ucp_service_allreduce_keyed;
     ucc_tl_ucp.super.scoll.bcast     = ucc_tl_ucp_service_bcast;
     ucc_tl_ucp.super.scoll.update_id = ucc_tl_ucp_service_update_id;
 

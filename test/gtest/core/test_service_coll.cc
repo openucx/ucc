@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * See file LICENSE for terms.
  */
 #include <common/test.h>
@@ -131,6 +131,62 @@ INSTANTIATE_TEST_CASE_P(
                       std::vector<int>({0, 1, 2, 3, 4, 5, 6, 7, 8}),
                       std::vector<int>({15, 14, 13, 12, 11, 10, 9}),
                       std::vector<int>({0, 2, 4, 6, 8})));
+
+class test_scoll_keyed : public ucc::test {
+};
+
+/* Two context scoped allreduces over the same ranks, posted in opposite order
+   on the two ranks, do not match each other when their keys differ */
+UCC_TEST_F(test_scoll_keyed, overlapping_posts)
+{
+    UccJob                 job(2, UccJob::UCC_JOB_CTX_GLOBAL);
+    UccTeam_h              team   = job.create_team(2);
+    int                    map[2] = {0, 1};
+    const uint16_t         key[2] = {5, 6};
+    int32_t                sbuf[2][2], rbuf[2][2];
+    ucc_service_coll_req_t *req[2][2];
+    ucc_subset_t           subset;
+    ucc_context_t         *ctx;
+    int                    r, c, n, pending;
+
+    for (r = 0; r < 2; r++) {
+        ctx = (ucc_context_t *)team->procs[r].p->ctx_h;
+        ASSERT_NE(nullptr, ctx->service_team);
+        subset.myrank              = r;
+        subset.map.type            = UCC_EP_MAP_ARRAY;
+        subset.map.array.map       = (void *)map;
+        subset.map.array.elem_size = sizeof(int);
+        subset.map.ep_num          = 2;
+        for (n = 0; n < 2; n++) {
+            c          = (r == 0) ? n : 1 - n;
+            sbuf[r][c] = (c == 0) ? 1 + r : 100 + 10 * r;
+            rbuf[r][c] = 0;
+            ASSERT_EQ(UCC_OK, ucc_service_allreduce_ctx(
+                                  team->procs[r].team, &sbuf[r][c], &rbuf[r][c],
+                                  UCC_DT_INT32, 1, UCC_OP_SUM, subset, key[c],
+                                  &req[r][c]));
+        }
+    }
+    pending = 4;
+    for (n = 0; n < 100000 && pending > 0; n++) {
+        pending = 0;
+        for (r = 0; r < 2; r++) {
+            ucc_context_progress(team->procs[r].p->ctx_h);
+            for (c = 0; c < 2; c++) {
+                pending += (UCC_INPROGRESS ==
+                            ucc_collective_test(&req[r][c]->task->super));
+            }
+        }
+    }
+    ASSERT_EQ(0, pending);
+    for (r = 0; r < 2; r++) {
+        EXPECT_EQ(3, rbuf[r][0]);
+        EXPECT_EQ(210, rbuf[r][1]);
+        for (c = 0; c < 2; c++) {
+            EXPECT_EQ(UCC_OK, ucc_service_coll_finalize(req[r][c]));
+        }
+    }
+}
 
 class test_service_allgather : public test_service_coll {
     std::vector<std::vector<int>> sbuf;

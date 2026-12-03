@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -7,6 +7,7 @@
 #include "tl_ucp.h"
 #include "tl_ucp_coll.h"
 #include "tl_ucp_tag.h"
+#include "core/ucc_service_coll.h"
 #include "tl_ucp_sendrecv.h"
 #include "allreduce/allreduce.h"
 #include "allgather/allgather.h"
@@ -148,11 +149,11 @@ static ucc_status_t ucc_tl_ucp_service_coll_stop_executor(ucc_coll_task_t *task)
     return gl_status;
 }
 
-ucc_status_t ucc_tl_ucp_service_allreduce(ucc_base_team_t *team, void *sbuf,
-                                          void *rbuf, ucc_datatype_t dt,
-                                          size_t count, ucc_reduction_op_t op,
-                                          ucc_subset_t      subset,
-                                          ucc_coll_task_t **task_p)
+static ucc_status_t
+ucc_tl_ucp_service_allreduce_tag(ucc_base_team_t *team, void *sbuf, void *rbuf,
+                                 ucc_datatype_t dt, size_t count,
+                                 ucc_reduction_op_t op, ucc_subset_t subset,
+                                 uint16_t tag, ucc_coll_task_t **task_p)
 {
     ucc_tl_ucp_team_t *tl_team = ucc_derived_of(team, ucc_tl_ucp_team_t);
     ucc_tl_ucp_task_t *task    = ucc_tl_ucp_get_task(tl_team);
@@ -186,7 +187,7 @@ ucc_status_t ucc_tl_ucp_service_allreduce(ucc_base_team_t *team, void *sbuf,
     }
     task->flags          = UCC_TL_UCP_TASK_FLAG_SUBSET;
     task->subset         = subset;
-    task->tagged.tag     = UCC_TL_UCP_SERVICE_TAG;
+    task->tagged.tag     = tag;
     task->n_polls        = UCC_TL_UCP_TEAM_CTX(tl_team)->cfg.oob_npolls;
     task->super.progress = ucc_tl_ucp_allreduce_knomial_progress;
     task->super.finalize = ucc_tl_ucp_allreduce_knomial_finalize;
@@ -215,6 +216,35 @@ finalize_coll:
 free_task:
     ucc_tl_ucp_put_task(task);
     return status;
+}
+
+ucc_status_t ucc_tl_ucp_service_allreduce(ucc_base_team_t *team, void *sbuf,
+                                          void *rbuf, ucc_datatype_t dt,
+                                          size_t count, ucc_reduction_op_t op,
+                                          ucc_subset_t      subset,
+                                          ucc_coll_task_t **task_p)
+{
+    return ucc_tl_ucp_service_allreduce_tag(team, sbuf, rbuf, dt, count, op,
+                                            subset, UCC_TL_UCP_SERVICE_TAG,
+                                            task_p);
+}
+
+ucc_status_t ucc_tl_ucp_service_allreduce_keyed(ucc_base_team_t *team,
+                                                void *sbuf, void *rbuf,
+                                                ucc_datatype_t dt, size_t count,
+                                                ucc_reduction_op_t op,
+                                                ucc_subset_t       subset,
+                                                uint16_t           key,
+                                                ucc_coll_task_t  **task_p)
+{
+    UCC_STATIC_ASSERT(UCC_SERVICE_COLL_KEY_MAX < UCC_TL_UCP_MAX_COLL_TAG);
+    if (key > UCC_SERVICE_COLL_KEY_MAX) {
+        tl_error(team->context->lib, "key %u is not a coll tag", (unsigned)key);
+        return UCC_ERR_INVALID_PARAM;
+    }
+    /* Service teams run no regular collectives, so their coll tags are free */
+    return ucc_tl_ucp_service_allreduce_tag(team, sbuf, rbuf, dt, count, op,
+                                            subset, key, task_p);
 }
 
 ucc_status_t ucc_tl_ucp_service_allgather(ucc_base_team_t *team, void *sbuf,

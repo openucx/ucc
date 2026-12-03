@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -46,7 +46,6 @@ ucc_service_coll_req_init(ucc_team_t *team, ucc_subset_t *subset,
     }
     req->team     = team;
     req->subset   = *subset;
-    req->embedded = 0;
 
     if (ctx->service_team) {
         *service_team         = ctx->service_team;
@@ -92,13 +91,14 @@ ucc_status_t ucc_service_allreduce(ucc_team_t *team, void *sbuf, void *rbuf,
 ucc_status_t ucc_service_allreduce_ctx(ucc_team_t *team, void *sbuf,
                                        void *rbuf, ucc_datatype_t dt,
                                        size_t count, ucc_reduction_op_t op,
-                                       ucc_subset_t subset,
-                                       ucc_service_coll_req_t *req)
+                                       ucc_subset_t subset, uint16_t key,
+                                       ucc_service_coll_req_t **_req)
 {
-    ucc_context_t  *ctx = team->contexts[0];
-    ucc_tl_team_t  *steam;
-    ucc_tl_iface_t *tl_iface;
-    ucc_status_t    status;
+    ucc_context_t          *ctx = team->contexts[0];
+    ucc_service_coll_req_t *req;
+    ucc_tl_team_t          *steam;
+    ucc_tl_iface_t         *tl_iface;
+    ucc_status_t            status;
 
     /* A context service team exists only when the context was created with an
        OOB and UCC_INTERNAL_OOB allowed it, and its creation is non-fatal, so
@@ -112,20 +112,31 @@ ucc_status_t ucc_service_allreduce_ctx(ucc_team_t *team, void *sbuf,
         return UCC_ERR_NOT_SUPPORTED;
     }
 
-    req->team     = team;
-    req->subset   = subset;
-    req->data     = NULL;
-    req->embedded = 1;
+    status = ucc_service_coll_req_init(team, &subset, &steam, _req);
+    if (UCC_OK != status) {
+        return status;
+    }
+    req       = *_req;
+    req->data = NULL;
+    /* @subset already holds ctx ranks */
+    subset.map.cb.cb = ucc_service_coll_map_cb_direct;
 
-    subset.map.type      = UCC_EP_MAP_CB;
-    subset.map.cb.cb     = ucc_service_coll_map_cb_direct;
-    subset.map.cb.cb_ctx = req;
-
-    steam    = ctx->service_team;
     tl_iface = UCC_TL_TEAM_IFACE(steam);
-    status   = tl_iface->scoll.allreduce(&steam->super, sbuf, rbuf, dt, count,
-                                         op, subset, &req->task);
+    if (key != UCC_SERVICE_COLL_KEY_NONE &&
+        tl_iface->scoll.allreduce_keyed != NULL) {
+        status = tl_iface->scoll.allreduce_keyed(&steam->super, sbuf, rbuf, dt,
+                                                 count, op, subset, key,
+                                                 &req->task);
+    } else {
+        if (key != UCC_SERVICE_COLL_KEY_NONE) {
+            ucc_debug("service TL has no keyed allreduce, key %u shares the "
+                      "service tag", (unsigned)key);
+        }
+        status = tl_iface->scoll.allreduce(&steam->super, sbuf, rbuf, dt,
+                                           count, op, subset, &req->task);
+    }
     if (status < 0) {
+        ucc_free(req);
         ucc_error("failed to start ctx service allreduce for team %p: %s", team,
                   ucc_status_string(status));
         return status;
@@ -199,13 +210,10 @@ ucc_status_t ucc_service_coll_test(ucc_service_coll_req_t *req)
 
 ucc_status_t ucc_service_coll_finalize(ucc_service_coll_req_t *req)
 {
-    uint8_t      embedded = req->embedded;
     ucc_status_t status;
 
     status = ucc_collective_finalize_internal(req->task);
-    if (!embedded) {
-        ucc_free(req);
-    }
+    ucc_free(req);
     return status;
 }
 
