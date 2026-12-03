@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -52,6 +52,12 @@ typedef struct ucc_tl_service_coll {
                               ucc_datatype_t dt, size_t count,
                               ucc_reduction_op_t op, ucc_subset_t subset,
                               ucc_coll_task_t **task);
+    /* As allreduce, but posts with different @key do not match each other;
+       a key outside the TL's range is served as a plain allreduce */
+    ucc_status_t (*allreduce_keyed)(ucc_base_team_t *team, void *sbuf,
+                                    void *rbuf, ucc_datatype_t dt, size_t count,
+                                    ucc_reduction_op_t op, ucc_subset_t subset,
+                                    uint16_t key, ucc_coll_task_t **task);
     ucc_status_t (*allgather)(ucc_base_team_t *team, void *sbuf, void *rbuf,
                               size_t msgsize, ucc_subset_t subset,
                               ucc_coll_task_t **task);
