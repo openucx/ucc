@@ -14,6 +14,7 @@
 
 static ucc_status_t ucc_team_alloc_id(ucc_team_t *team);
 static void ucc_team_release_id(ucc_team_t *team);
+static ucc_status_t ucc_team_destroy_single(ucc_team_h team);
 
 void ucc_copy_team_params(ucc_team_params_t *dst, const ucc_team_params_t *src)
 {
@@ -216,7 +217,13 @@ ucc_status_t ucc_team_create_post(ucc_context_h *contexts, uint32_t num_contexts
         (params->id <= UCC_TEAM_ID_MAX)) {
         team->id = ((uint16_t)params->id) | UCC_TEAM_ID_EXTERNAL_BIT;
     }
-    status    = ucc_team_create_post_single(contexts[0], team);
+    status = ucc_team_create_post_single(contexts[0], team);
+    if (status < 0) {
+        /* Nobody could destroy a team in this state, so free it here */
+        ucc_team_destroy_single(team);
+        *new_team = NULL;
+        return status;
+    }
     *new_team = team;
     return status;
 
@@ -544,7 +551,9 @@ static ucc_status_t ucc_team_destroy_single(ucc_team_h team)
         ucc_info("team destroyed, team_id %d", team->id);
     }
 
-    ucc_coll_score_free_map(team->score_map);
+    if (team->score_map) { /* NULL for a team that never finished building */
+        ucc_coll_score_free_map(team->score_map);
+    }
     ucc_free(team->addr_storage.storage);
     ucc_free(team->ctx_ranks);
     ucc_team_release_id(team);
