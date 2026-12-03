@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -826,14 +826,14 @@ ucc_status_t ucc_sbgp_create_all_sns(ucc_topo_t *topo, ucc_sbgp_t **_sbgps,
     sn_leaders_sbgp = ucc_topo_get_sbgp(topo, (UCC_SBGP_SOCKET == type)
                                                   ? UCC_SBGP_SOCKET_LEADERS
                                                   : UCC_SBGP_NUMA_LEADERS);
-    n_sn_groups = (UCC_SBGP_SOCKET == type) ? topo->n_sockets : topo->n_numas;
-    ucc_assert(n_sn_groups >= 1);
-
     if (topo->sbgps[UCC_SBGP_NODE].status != UCC_SBGP_ENABLED ||
         topo->sbgps[UCC_SBGP_NODE].group_size < 1) {
         /* second conditional is to suppress LINTER */
         return UCC_ERR_NOT_FOUND;
     }
+
+    n_sn_groups = (UCC_SBGP_SOCKET == type) ? topo->n_sockets : topo->n_numas;
+    ucc_assert(n_sn_groups >= 1);
 
     sbgps = ucc_calloc(n_sn_groups, sizeof(ucc_sbgp_t), "sn_sbgps");
     if (!sbgps) {
