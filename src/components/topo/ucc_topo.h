@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2022, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * See file LICENSE for terms.
  */
 #ifndef UCC_TOPO_H_
@@ -107,6 +107,9 @@ ucc_status_t ucc_topo_init(
     ucc_subset_t set, ucc_context_topo_t *topo, ucc_topo_t **subset_topo);
 
 void ucc_topo_cleanup(ucc_topo_t *subset_topo);
+
+/* Materializes the lazily built topo fields so it can be shared read-only */
+ucc_status_t ucc_topo_prepare_shared(ucc_topo_t *topo);
 
 ucc_sbgp_t *ucc_topo_get_sbgp(ucc_topo_t *topo, ucc_sbgp_type_t type);
 
