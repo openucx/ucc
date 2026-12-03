@@ -10,6 +10,7 @@
 #include "ucc/api/ucc.h"
 #include "ucc_progress_queue.h"
 #include "utils/ucc_list.h"
+#include "utils/ucc_spinlock.h"
 #include "utils/ucc_proc_info.h"
 #include "components/topo/ucc_topo.h"
 
@@ -25,8 +26,9 @@ typedef struct ucc_tl_team           ucc_tl_team_t;
 typedef unsigned (*ucc_context_progress_fn_t)(void *progress_arg);
 
 typedef struct ucc_team_id_pool {
-    uint64_t *pool;
-    uint32_t  pool_size;
+    uint64_t      *pool;
+    uint32_t       pool_size;
+    ucc_spinlock_t lock; /* guards the local half of pool */
 } ucc_team_id_pool_t;
 
 typedef struct ucc_context_id {

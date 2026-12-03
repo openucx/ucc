@@ -652,16 +652,20 @@ static ucc_status_t ucc_team_alloc_id(ucc_team_t *team)
     }
     ucc_service_coll_finalize(team->sreq);
     team->sreq = NULL;
-    memcpy(local, global, ctx->ids.pool_size*sizeof(uint64_t));
+    /* Only the chosen id leaves the local pool: ids freed meanwhile stay */
     pos = 0;
     for (i=0; i<ctx->ids.pool_size; i++) {
-        if ((pos = ucc_team_id_pool_ffs_clear(&local[i])) > 0) {
+        if ((pos = ucc_team_id_pool_ffs_clear(&global[i])) > 0) {
             break;
         }
     }
     if (pos > 0) {
         ucc_assert(pos <= 64);
         team->id = (uint16_t)(i*64+pos);
+        ucc_spin_lock(&ctx->ids.lock);
+        ucc_assert(local[i] & UCC_BIT(pos - 1));
+        local[i] &= ~UCC_BIT(pos - 1);
+        ucc_spin_unlock(&ctx->ids.lock);
         ucc_debug("allocated ID %d for team %p", team->id, team);
     } else {
         ucc_warn("could not allocate team id, whole id space is occupied, "
@@ -677,6 +681,8 @@ static void ucc_team_release_id(ucc_team_t *team)
     ucc_context_t *ctx = team->contexts[0];
     /* release the id pool bit if it was not provided by user */
     if (0 != team->id && !UCC_TEAM_ID_IS_EXTERNAL(team)) {
+        ucc_spin_lock(&ctx->ids.lock);
         ucc_team_id_pool_set_bit(ctx->ids.pool, team->id);
+        ucc_spin_unlock(&ctx->ids.lock);
     }
 }

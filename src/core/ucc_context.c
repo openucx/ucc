@@ -908,6 +908,7 @@ ucc_status_t ucc_context_create_proc_info(
     ctx->rank              = UCC_RANK_MAX;
     ctx->lib               = lib;
     ctx->ids.pool_size     = config->team_ids_pool_size;
+    ucc_spinlock_init(&ctx->ids.lock, 0);
     ucc_list_head_init(&ctx->progress_list);
     ucc_copy_context_params(&ctx->params, params);
     ucc_copy_context_params(&b_params.params, params);
@@ -1227,6 +1228,7 @@ error_ctx:
     ctx->topo = NULL;
     ucc_free(ctx->addr_storage.storage);
     ctx->addr_storage.storage = NULL;
+    ucc_spinlock_destroy(&ctx->ids.lock);
     ucc_free(ctx);
 error:
     return status;
@@ -1308,6 +1310,7 @@ ucc_status_t ucc_context_destroy(ucc_context_t *context)
     ucc_free(context->all_tls.names);
     ucc_free(context->tl_ctx);
     ucc_free(context->ids.pool);
+    ucc_spinlock_destroy(&context->ids.lock);
     ucc_free(context);
     return UCC_OK;
 }
