@@ -16,6 +16,54 @@ static ucc_status_t ucc_team_alloc_id(ucc_team_t *team);
 static void ucc_team_release_id(ucc_team_t *team);
 static ucc_status_t ucc_team_destroy_single(ucc_team_h team);
 
+ucc_team_artifacts_t *ucc_team_artifacts_alloc(void)
+{
+    ucc_team_artifacts_t *a;
+
+    a = ucc_calloc(1, sizeof(*a), "team_artifacts");
+    if (!a) {
+        ucc_error(
+            "failed to allocate %zd bytes for team artifacts", sizeof(*a));
+        return NULL;
+    }
+    a->refcount = 1;
+    ucc_spinlock_init(&a->lock, 0);
+    return a;
+}
+
+ucc_team_artifacts_t *ucc_team_artifacts_get(ucc_team_artifacts_t *artifacts)
+{
+    ucc_assert(artifacts != NULL);
+    ucc_spin_lock(&artifacts->lock);
+    ucc_assert(artifacts->refcount > 0);
+    artifacts->refcount++;
+    ucc_spin_unlock(&artifacts->lock);
+    return artifacts;
+}
+
+void ucc_team_artifacts_put(ucc_team_artifacts_t *artifacts)
+{
+    int refcount;
+
+    if (!artifacts) {
+        return;
+    }
+    ucc_spin_lock(&artifacts->lock);
+    ucc_assert(artifacts->refcount > 0);
+    refcount = --artifacts->refcount;
+    ucc_spin_unlock(&artifacts->lock);
+
+    if (refcount > 0) {
+        return;
+    }
+
+    /* ctx_ranks is NULL when ctx_map aliases the caller's ep_map */
+    ucc_topo_cleanup(artifacts->topo);
+    ucc_free(artifacts->ctx_ranks);
+    ucc_spinlock_destroy(&artifacts->lock);
+    ucc_free(artifacts);
+}
+
 void ucc_copy_team_params(ucc_team_params_t *dst, const ucc_team_params_t *src)
 {
     dst->mask = src->mask;
@@ -196,6 +244,11 @@ ucc_status_t ucc_team_create_post(ucc_context_h *contexts, uint32_t num_contexts
                   sizeof(ucc_team_t));
         return UCC_ERR_NO_MEMORY;
     }
+    team->artifacts = ucc_team_artifacts_alloc();
+    if (!team->artifacts) {
+        ucc_free(team);
+        return UCC_ERR_NO_MEMORY;
+    }
     team->runtime_oob  = params->oob;
     team->num_contexts = num_contexts;
     team->size         = (ucc_rank_t)team_size;
@@ -229,6 +282,7 @@ ucc_status_t ucc_team_create_post(ucc_context_h *contexts, uint32_t num_contexts
 
 err_ctx_alloc:
     *new_team = NULL;
+    ucc_team_artifacts_put(team->artifacts);
     ucc_free(team);
     return status;
 }
@@ -285,12 +339,12 @@ static ucc_status_t ucc_team_create_cls(ucc_context_t *context,
     ucc_subset_t     subset;
     int              i;
 
-    if (context->topo && !team->topo && team->size > 1) {
+    if (context->topo && !UCC_TEAM_TOPO(team) && team->size > 1) {
         /* Context->topo is not NULL if any of the enabled CLs
            reported topo_required through the lib_attr */
-        subset.map    = team->ctx_map;
+        subset.map    = UCC_TEAM_CTX_MAP(team);
         subset.myrank = team->rank;
-        status        = ucc_topo_init(subset, context->topo, &team->topo);
+        status        = ucc_topo_init(subset, context->topo, &UCC_TEAM_TOPO(team));
         if (UCC_OK != status) {
             ucc_warn("failed to init team topo");
         }
@@ -354,22 +408,23 @@ static inline ucc_status_t ucc_team_exchange(ucc_context_t *context,
     /* We only need to exchange ctx_ranks and build map to ctx array */
     ucc_assert(context->addr_storage.storage != NULL);
     if (team->bp.params.mask & UCC_TEAM_PARAM_FIELD_EP_MAP) {
-        team->ctx_map = team->bp.params.ep_map;
+        UCC_TEAM_CTX_MAP(team) = team->bp.params.ep_map;
     } else {
-        if (!team->ctx_ranks) {
-            team->ctx_ranks =
+        if (!UCC_TEAM_CTX_RANKS(team)) {
+            UCC_TEAM_CTX_RANKS(team) =
                 ucc_malloc(team->size * sizeof(ucc_rank_t), "ctx_ranks");
-            if (!team->ctx_ranks) {
+            if (!UCC_TEAM_CTX_RANKS(team)) {
                 ucc_error("failed to allocate %zd bytes for ctx ranks array",
                           team->size * sizeof(ucc_rank_t));
                 return UCC_ERR_NO_MEMORY;
             }
-            status = oob.allgather(&context->rank, team->ctx_ranks,
+            status = oob.allgather(&context->rank, UCC_TEAM_CTX_RANKS(team),
                                    sizeof(ucc_rank_t), oob.coll_info,
                                    &team->oob_req);
             if (UCC_OK != status) {
                 ucc_error("failed to start oob allgather for proc info exchange");
-                ucc_free(team->ctx_ranks);
+                ucc_free(UCC_TEAM_CTX_RANKS(team));
+                UCC_TEAM_CTX_RANKS(team) = NULL;
                 return status;
             }
         }
@@ -383,11 +438,11 @@ static inline ucc_status_t ucc_team_exchange(ucc_context_t *context,
         }
         oob.req_free(team->oob_req);
         ucc_assert(team->size >= 2);
-        team->ctx_map = ucc_ep_map_from_array(&team->ctx_ranks, team->size,
+        UCC_TEAM_CTX_MAP(team) = ucc_ep_map_from_array(&UCC_TEAM_CTX_RANKS(team), team->size,
                                               context->addr_storage.size, 1);
     }
     ucc_debug("team %p rank %d, ctx_rank %d, map_type %d", team, team->rank,
-              context->rank, team->ctx_map.type);
+              context->rank, UCC_TEAM_CTX_MAP(team).type);
     return UCC_OK;
 }
 
@@ -538,7 +593,9 @@ static ucc_status_t ucc_team_destroy_single(ucc_team_h team)
         team->cl_teams[i] = NULL;
     }
 
-    ucc_topo_cleanup(team->topo);
+    /* Safe here: the TL nested maps aliasing ctx_map are destroyed above */
+    ucc_team_artifacts_put(team->artifacts);
+    team->artifacts = NULL;
 
     /* Free only an OOB this team owns, whether or not it has a service team */
     if (team->internal_oob) {
@@ -555,7 +612,6 @@ static ucc_status_t ucc_team_destroy_single(ucc_team_h team)
         ucc_coll_score_free_map(team->score_map);
     }
     ucc_free(team->addr_storage.storage);
-    ucc_free(team->ctx_ranks);
     ucc_team_release_id(team);
     ucc_free(team->cl_teams);
     ucc_free(team->contexts);
