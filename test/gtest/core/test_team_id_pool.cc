@@ -45,3 +45,74 @@ UCC_TEST_F(test_team_id_pool, bit_boundaries)
         }
     }
 }
+
+static uint64_t id_pool_rank_cb(uint64_t ep, void *cb_ctx)
+{
+    return ep;
+}
+
+static ucc_status_t id_pool_destroy(UccJob &job, ucc_team_h team)
+{
+    ucc_status_t status;
+
+    while (UCC_INPROGRESS == (status = ucc_team_destroy(team))) {
+        for (auto &p : job.procs) {
+            ucc_context_progress(p->ctx_h);
+        }
+    }
+    return status;
+}
+
+/* An id freed on one rank while its id allreduce is in flight must not give
+   the members of the new team different ids. */
+UCC_TEST_F(test_team_id_pool, release_during_alloc_keeps_ids_equal)
+{
+    UccJob            job(2, UccJob::UCC_JOB_CTX_GLOBAL,
+                          {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "n")});
+    UccTeam_h         q    = job.create_team(2, true);
+    ucc_team_h        p[2] = {NULL, NULL};
+    ucc_team_params_t params;
+    ucc_status_t      status;
+    int               i, done;
+
+    /* Rank 1 frees the id of q before the new create, rank 0 during it */
+    ASSERT_EQ(UCC_OK, id_pool_destroy(job, q->procs[1].team));
+    q->procs[1].team = NULL;
+
+    params.mask             = UCC_TEAM_PARAM_FIELD_EP |
+                              UCC_TEAM_PARAM_FIELD_EP_RANGE |
+                              UCC_TEAM_PARAM_FIELD_EP_MAP;
+    params.ep_range         = UCC_COLLECTIVE_EP_RANGE_CONTIG;
+    params.ep_map.type      = UCC_EP_MAP_CB;
+    params.ep_map.ep_num    = 2;
+    params.ep_map.cb.cb     = id_pool_rank_cb;
+    params.ep_map.cb.cb_ctx = NULL;
+    for (i = 0; i < 2; i++) {
+        params.ep = i;
+        ASSERT_EQ(UCC_OK, ucc_team_create_post(&job.procs[i]->ctx_h, 1,
+                                               &params, &p[i]));
+    }
+    /* Rank 0 has sent its pool words, rank 1 has not posted yet */
+    ASSERT_EQ(UCC_INPROGRESS, ucc_team_create_test(p[0]));
+    ASSERT_NE(nullptr, p[0]->sreq);
+
+    ASSERT_EQ(UCC_OK, id_pool_destroy(job, q->procs[0].team));
+    q->procs[0].team = NULL;
+
+    do {
+        done = 1;
+        for (i = 0; i < 2; i++) {
+            ucc_context_progress(job.procs[i]->ctx_h);
+            status = ucc_team_create_test(p[i]);
+            ASSERT_GE(status, 0);
+            if (UCC_INPROGRESS == status) {
+                done = 0;
+            }
+        }
+    } while (!done);
+
+    EXPECT_EQ(p[0]->id, p[1]->id);
+    for (i = 0; i < 2; i++) {
+        EXPECT_EQ(UCC_OK, id_pool_destroy(job, p[i]));
+    }
+}
