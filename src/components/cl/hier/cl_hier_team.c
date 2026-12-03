@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2025, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -65,7 +65,8 @@ UCC_CLASS_INIT_FUNC(ucc_cl_hier_team_t, ucc_base_context_t *cl_context,
     for (i = 0; i < UCC_HIER_SBGP_LAST; i++) {
         hs = &self->sbgps[i];
         if (hs->state == UCC_HIER_SBGP_ENABLED) {
-            hs->sbgp = ucc_topo_get_sbgp(UCC_TEAM_TOPO(params->team), hs->sbgp_type);
+            hs->sbgp = ucc_topo_get_sbgp(UCC_TEAM_TOPO(params->team),
+                                         hs->sbgp_type);
             if (hs->sbgp->status != UCC_SBGP_ENABLED) {
                 /* SBGP of that type either not exists or the calling process
                  * is not part of subgroup
@@ -192,6 +193,31 @@ UCC_CLASS_CLEANUP_FUNC(ucc_cl_hier_team_t)
 
 UCC_CLASS_DEFINE_DELETE_FUNC(ucc_cl_hier_team_t, ucc_base_team_t);
 UCC_CLASS_DEFINE(ucc_cl_hier_team_t, ucc_cl_team_t);
+
+unsigned ucc_cl_hier_team_cache_caps(ucc_base_team_t *cl_team)
+{
+    ucc_cl_hier_team_t *team = ucc_derived_of(cl_team, ucc_cl_hier_team_t);
+    unsigned            caps = UCC_TEAM_CACHE_CAP_DORMANT |
+                               UCC_TEAM_CACHE_CAP_RESEAT;
+    int                 i;
+
+    for (i = 0; i < UCC_HIER_SBGP_LAST; i++) {
+        caps &= ucc_tl_teams_cache_caps(team->sbgps[i].tl_teams,
+                                        team->sbgps[i].n_tls);
+    }
+    return caps;
+}
+
+void ucc_cl_hier_team_update_id(ucc_base_team_t *cl_team, uint16_t id)
+{
+    ucc_cl_hier_team_t *team = ucc_derived_of(cl_team, ucc_cl_hier_team_t);
+    int                 i;
+
+    for (i = 0; i < UCC_HIER_SBGP_LAST; i++) {
+        ucc_tl_teams_update_id(team->sbgps[i].tl_teams, team->sbgps[i].n_tls,
+                               id);
+    }
+}
 
 ucc_status_t ucc_cl_hier_team_destroy(ucc_base_team_t *cl_team)
 {
