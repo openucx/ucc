@@ -1,5 +1,5 @@
 /**
- * Copyright(c) 2021-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright(c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -643,6 +643,8 @@ ucc_tl_ucp_allreduce_sliding_window_init(ucc_base_coll_args_t *coll_args,
                                                ucc_task_start_handler),
                    free_barrier_task, status);
 
+    /* peers may still access this rank's buffers when its RDMA fails */
+    barrier_task->flags |= UCC_COLL_TASK_FLAG_RUN_ON_ERROR;
     UCC_CHECK_GOTO(ucc_schedule_add_task(schedule, barrier_task), out, status);
     UCC_CHECK_GOTO(ucc_event_manager_subscribe(&rdma_task->super,
                                                UCC_EVENT_COMPLETED,
