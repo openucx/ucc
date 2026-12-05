@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * Copyright (c) Facebook, Inc. and its affiliates. 2021.
  *
  * See file LICENSE for terms.
@@ -52,6 +52,7 @@ UCC_CLASS_INIT_FUNC(ucc_tl_nccl_team_t, ucc_base_context_t *tl_context,
         goto free_unique_id;
     }
     self->comm_state = TL_NCCL_COMM_STATE_OOB;
+    self->comm_failed = 0;
 
     return UCC_OK;
 
@@ -87,6 +88,7 @@ ucc_status_t ucc_tl_nccl_team_destroy(ucc_base_team_t *tl_team)
     if (team->nccl_comm) {
         if (team->comm_state == TL_NCCL_COMM_STATE_ERROR) {
             ncclCommAbort(team->nccl_comm);
+            team->nccl_comm = NULL;
         } else {
 #if NCCL_USE_NON_BLOCKING
             ncclCommFinalize(team->nccl_comm);
@@ -97,16 +99,19 @@ check_finalize:
                          st != ncclSuccess ? st : nccl_status,
                 ncclGetErrorString(st != ncclSuccess ? st : nccl_status));
                 ncclCommAbort(team->nccl_comm);
+                team->nccl_comm = NULL;
                 return UCC_ERR_NO_MESSAGE;
             } else if (nccl_status == ncclInProgress) {
                 team->comm_state = TL_NCCL_COMM_STATE_DESTROY_COMM;
                 return UCC_INPROGRESS;
             } else {
                 ncclCommDestroy(team->nccl_comm);
+                team->nccl_comm = NULL;
             }
             team->comm_state = UCC_OK;
 #else
             ncclCommDestroy(team->nccl_comm);
+            team->nccl_comm = NULL;
 #endif
         }
     }

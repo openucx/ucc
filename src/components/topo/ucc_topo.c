@@ -311,6 +311,54 @@ void ucc_topo_cleanup(ucc_topo_t *topo)
     }
 }
 
+/* A level this team does not have (one node, no socket info) is not an error */
+static int ucc_topo_level_absent(ucc_status_t status)
+{
+    return (status == UCC_ERR_NOT_FOUND) || (status == UCC_ERR_INVALID_PARAM);
+}
+
+ucc_status_t ucc_topo_prepare_shared(ucc_topo_t *topo)
+{
+    ucc_sbgp_t     *sbgps;
+    ucc_rank_t     *node_leaders;
+    ucc_status_t    status;
+    ucc_sbgp_type_t type;
+    int             n_sbgps;
+
+    if (!topo) {
+        return UCC_OK;
+    }
+
+    /* Each sbgp records a terminal status, so a failure is never retried */
+    for (type = 0; type < UCC_SBGP_LAST; type++) {
+        ucc_topo_get_sbgp(topo, type);
+    }
+
+    /* The all_* arrays stay NULL and retryable on failure, so report it */
+    status = ucc_topo_get_all_sockets(topo, &sbgps, &n_sbgps);
+    if ((status != UCC_OK) && !ucc_topo_level_absent(status)) {
+        return status;
+    }
+    status = ucc_topo_get_all_numas(topo, &sbgps, &n_sbgps);
+    if ((status != UCC_OK) && !ucc_topo_level_absent(status)) {
+        return status;
+    }
+    status = ucc_topo_get_all_nodes(topo, &sbgps, &n_sbgps);
+    if ((status != UCC_OK) && !ucc_topo_level_absent(status)) {
+        return status;
+    }
+
+    /* The node leaders map is only defined for multi-node teams */
+    if (topo->topo->nnodes > 1) {
+        status = ucc_topo_get_node_leaders(topo, &node_leaders);
+        if ((status != UCC_OK) && !ucc_topo_level_absent(status)) {
+            return status;
+        }
+    }
+
+    return UCC_OK;
+}
+
 ucc_sbgp_t *ucc_topo_get_sbgp(ucc_topo_t *topo, ucc_sbgp_type_t type)
 {
     if (topo->sbgps[type].status == UCC_SBGP_NOT_INIT) {

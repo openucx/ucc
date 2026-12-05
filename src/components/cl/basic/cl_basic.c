@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -58,4 +58,15 @@ ucc_status_t ucc_cl_basic_coll_init(ucc_base_coll_args_t *coll_args,
 
 ucc_status_t ucc_cl_basic_team_get_scores(ucc_base_team_t   *cl_team,
                                           ucc_coll_score_t **score);
+
+unsigned ucc_cl_basic_team_cache_caps(ucc_base_team_t *cl_team);
+
+void ucc_cl_basic_team_update_id(ucc_base_team_t *cl_team, uint16_t id);
+
 UCC_CL_IFACE_DECLARE(basic, BASIC);
+
+__attribute__((constructor)) static void cl_basic_iface_init(void)
+{
+    ucc_cl_basic.super.team.cache_caps = ucc_cl_basic_team_cache_caps;
+    ucc_cl_basic.super.team.update_id  = ucc_cl_basic_team_update_id;
+}

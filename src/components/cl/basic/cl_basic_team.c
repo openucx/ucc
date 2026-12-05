@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -63,6 +63,20 @@ UCC_CLASS_CLEANUP_FUNC(ucc_cl_basic_team_t)
 
 UCC_CLASS_DEFINE_DELETE_FUNC(ucc_cl_basic_team_t, ucc_base_team_t);
 UCC_CLASS_DEFINE(ucc_cl_basic_team_t, ucc_cl_team_t);
+
+unsigned ucc_cl_basic_team_cache_caps(ucc_base_team_t *cl_team)
+{
+    ucc_cl_basic_team_t *team = ucc_derived_of(cl_team, ucc_cl_basic_team_t);
+
+    return ucc_tl_teams_cache_caps(team->tl_teams, team->n_tl_teams);
+}
+
+void ucc_cl_basic_team_update_id(ucc_base_team_t *cl_team, uint16_t id)
+{
+    ucc_cl_basic_team_t *team = ucc_derived_of(cl_team, ucc_cl_basic_team_t);
+
+    ucc_tl_teams_update_id(team->tl_teams, team->n_tl_teams, id);
+}
 
 ucc_status_t ucc_cl_basic_team_destroy(ucc_base_team_t *cl_team)
 {

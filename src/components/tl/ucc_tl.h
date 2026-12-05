@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -52,6 +52,12 @@ typedef struct ucc_tl_service_coll {
                               ucc_datatype_t dt, size_t count,
                               ucc_reduction_op_t op, ucc_subset_t subset,
                               ucc_coll_task_t **task);
+    /* As allreduce, but posts with different @key do not match each other;
+       a key outside the TL's range is served as a plain allreduce */
+    ucc_status_t (*allreduce_keyed)(ucc_base_team_t *team, void *sbuf,
+                                    void *rbuf, ucc_datatype_t dt, size_t count,
+                                    ucc_reduction_op_t op, ucc_subset_t subset,
+                                    uint16_t key, ucc_coll_task_t **task);
     ucc_status_t (*allgather)(ucc_base_team_t *team, void *sbuf, void *rbuf,
                               size_t msgsize, ucc_subset_t subset,
                               ucc_coll_task_t **task);
@@ -60,6 +66,13 @@ typedef struct ucc_tl_service_coll {
                           ucc_coll_task_t **task);
     void         (*update_id)(ucc_base_team_t *team, uint16_t id);
 } ucc_tl_service_coll_t;
+
+/* Team cache capabilities common to the TL teams; NULL entries are skipped */
+unsigned ucc_tl_teams_cache_caps(ucc_tl_team_t **teams, unsigned n_teams);
+
+/* Moves the TL teams to @id; requires UCC_TEAM_CACHE_CAP_RESEAT from above */
+void ucc_tl_teams_update_id(ucc_tl_team_t **teams, unsigned n_teams,
+                            uint16_t id);
 
 typedef struct ucc_tl_coll_plugin_iface {
     ucc_component_iface_t          super;

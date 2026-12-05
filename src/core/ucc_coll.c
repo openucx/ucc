@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -12,6 +12,7 @@
 #include "components/cl/ucc_cl.h"
 #include "utils/ucc_malloc.h"
 #include "utils/ucc_log.h"
+#include "utils/ucc_atomic.h"
 #include "utils/ucc_coll_utils.h"
 #include "utils/ucc_time.h"
 #include "utils/profile/ucc_profile_core.h"
@@ -328,6 +329,9 @@ UCC_CORE_PROFILE_FUNC(ucc_status_t, ucc_collective_init,
 
 print_trace:
     *request = &task->super;
+    if (ucc_unlikely(UCC_IS_PERSISTENT(task->bargs.args))) {
+        ucc_atomic_add32(&team->persistent_coll_count, 1);
+    }
     if (ucc_unlikely(ucc_global_config.coll_trace.log_level >=
                      UCC_LOG_LEVEL_DIAG)) {
         char coll_str[256];
@@ -477,6 +481,11 @@ ucc_status_t ucc_collective_finalize_internal(ucc_coll_task_t *task)
         if (ucc_unlikely(st != UCC_OK)) {
             ucc_error("executor finalize error: %s", ucc_status_string(st));
         }
+    }
+    if (ucc_unlikely(UCC_IS_PERSISTENT(task->bargs.args)) &&
+        task->bargs.team != NULL) {
+        ucc_assert(task->bargs.team->persistent_coll_count > 0);
+        ucc_atomic_sub32(&task->bargs.team->persistent_coll_count, 1);
     }
     return task->finalize(task);
 }
