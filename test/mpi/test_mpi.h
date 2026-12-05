@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -340,7 +340,7 @@ class UccTestMpi {
     std::vector<ucc_test_vsize_flag_t> counts_vsize;
     std::vector<ucc_test_vsize_flag_t> displs_vsize;
     std::vector<ucc_test_mpi_result_t> exec_tests(
-            std::vector<std::shared_ptr<TestCase>> tcs,
+            std::vector<std::shared_ptr<TestCase>> tcs, MPI_Comm comm,
             bool triggered, bool persistent);
 public:
     std::vector<ucc_test_team_t> teams;

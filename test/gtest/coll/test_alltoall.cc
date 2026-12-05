@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * See file LICENSE for terms.
  */
 
@@ -332,3 +332,38 @@ INSTANTIATE_TEST_CASE_P(
 #endif
         ::testing::Values(/*TEST_INPLACE,*/ TEST_NO_INPLACE),
         ::testing::Values(1,3,8192))); // count
+
+/* In-place alltoall may leave src.info unset: bruck must decline before it
+   reads the src datatype (none of TL/UCP's alltoall algs runs in place) */
+UCC_TEST_F(test_alltoall, bruck_inplace_unset_src)
+{
+    const int                         n     = 4;
+    const size_t                      count = 8;
+    UccJob                            job(n, UccJob::UCC_JOB_CTX_GLOBAL,
+                                          {{"UCC_TLS", "ucp"},
+                                           {"UCC_TL_UCP_TUNE",
+                                            "alltoall:0-inf:@bruck:inf"}});
+    UccTeam_h                         team = job.create_team(n);
+    std::vector<std::vector<int32_t>> buf(n);
+    ucc_coll_args_t                   args;
+    ucc_coll_req_h                    req;
+
+    for (int r = 0; r < n; r++) {
+        buf[r].assign(count * n, r);
+        memset(&args, 0, sizeof(args));
+        args.coll_type         = UCC_COLL_TYPE_ALLTOALL;
+        args.mask              = UCC_COLL_ARGS_FIELD_FLAGS;
+        args.flags             = UCC_COLL_ARGS_FLAG_IN_PLACE;
+        /* garbage a caller may leave: a generic dt at an unmapped address */
+        args.src.info.count    = SIZE_MAX;
+        args.src.info.datatype = (ucc_datatype_t)0xdead0000 |
+                                 UCC_DATATYPE_GENERIC;
+        args.dst.info.buffer   = buf[r].data();
+        args.dst.info.count    = count * n;
+        args.dst.info.datatype = UCC_DT_INT32;
+        args.dst.info.mem_type = UCC_MEMORY_TYPE_HOST;
+        EXPECT_EQ(UCC_ERR_NOT_SUPPORTED,
+                  ucc_collective_init(&args, &req, team->procs[r].team))
+            << "rank " << r;
+    }
+}
