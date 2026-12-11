@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2022-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2022-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -324,10 +324,8 @@ int ucc_coll_inplace_supported(ucc_coll_type_t c)
     case UCC_COLL_TYPE_BCAST:
     case UCC_COLL_TYPE_FANIN:
     case UCC_COLL_TYPE_FANOUT:
-    /* remove alltoall [v] from here once it starts supporting inplace */
-    case UCC_COLL_TYPE_ALLTOALL:
+    /* alltoallv still lacks an inplace path; remove it once it does */
     case UCC_COLL_TYPE_ALLTOALLV:
-    /**/
         return 0;
     default:
         return 1;
@@ -481,8 +479,8 @@ void set_gpu_device(test_set_gpu_device_t set_device)
 #endif
 
 std::vector<ucc_test_mpi_result_t> UccTestMpi::exec_tests(
-        std::vector<std::shared_ptr<TestCase>> tcs, bool triggered,
-                                                    bool persistent)
+        std::vector<std::shared_ptr<TestCase>> tcs, MPI_Comm comm,
+        bool triggered, bool persistent)
 {
     int n_persistent = persistent ? UCC_TEST_N_PERSISTENT : 1;
     int world_rank, num_done, i;
@@ -502,7 +500,7 @@ std::vector<ucc_test_mpi_result_t> UccTestMpi::exec_tests(
                     }
                 }
                 if (tc->args.flags & UCC_COLL_ARGS_FLAG_MEM_MAPPED_BUFFERS) {
-                    MPI_Barrier(MPI_COMM_WORLD);
+                    MPI_Barrier(comm);
                 }
                 tc->run(triggered);
             } else {
@@ -638,7 +636,9 @@ void UccTestMpi::run_all_at_team(ucc_test_team_t &team,
                                         params.buffers    = onesided_bufs;
 
                                         auto tcs = TestCase::init(team, c, nt, params);
-                                        auto res = exec_tests(tcs, triggered, persistent);
+                                        auto res = exec_tests(tcs, team.comm,
+                                                              triggered,
+                                                              persistent);
                                         rst.insert(rst.end(), res.begin(), res.end());
                                     }
                                 }
