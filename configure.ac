@@ -1,5 +1,5 @@
 #
-# Copyright (c) 2001-2025, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# Copyright (c) 2001-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # This software product is a proprietary product of Mellanox Technologies Ltd.
 # (the "Company") and all right, title, and interest and to the software product,
 # including all associated intellectual property rights, are and shall
@@ -184,9 +184,11 @@ AS_IF([test "x$with_docs_only" = xyes],
      m4_include([config/m4/configure.m4])
      m4_include([config/m4/tl_coll_plugins.m4])
      m4_include([config/m4/check_tls.m4])
+     m4_include([config/m4/check_cls.m4])
 
      mc_modules=":cpu"
      tl_modules=""
+     cl_modules=""
      tlcp_modules=""
      AC_MSG_RESULT([MPI perftest: ${mpi_enable}])
 
@@ -227,6 +229,7 @@ AS_IF([test "x$with_docs_only" = xyes],
 
 
 CHECK_TLS
+CHECK_CLS
 CFLAGS="$CFLAGS -std=gnu11"
 CPPFLAGS="$CPPFLAGS $UCS_CPPFLAGS $includes"
 LDFLAGS="$LDFLAGS $UCS_LDFLAGS $UCS_LIBADD"
@@ -239,9 +242,6 @@ AC_CONFIG_FILES([
                  src/Makefile
                  src/ucc/api/ucc_version.h
                  src/core/ucc_version.c
-                 src/components/cl/basic/Makefile
-                 src/components/cl/hier/Makefile
-                 src/components/cl/doca_urom/Makefile
                  src/components/mc/cpu/Makefile
                  src/components/mc/cuda/Makefile
                  src/components/topo/cuda/Makefile
@@ -294,6 +294,7 @@ AC_MSG_NOTICE([          Perftest:   ${mpi_enable}])
 AC_MSG_NOTICE([             Gtest:   ${gtest_enable}])
 AC_MSG_NOTICE([        MC modules:   <$(echo ${mc_modules}|tr ':' ' ') >])
 AC_MSG_NOTICE([        TL modules:   <$(echo ${tl_modules}|tr ':' ' ') >])
+AC_MSG_NOTICE([        CL modules:   <$(echo ${cl_modules}|tr ':' ' ') >])
 AC_MSG_NOTICE([      TLCP modules:   <$(echo ${tlcp_modules}|tr ':' ' ') >])
 AS_IF([test "x$enable_profiling" = xyes],[
 AC_MSG_NOTICE([ Profiling modules:   <$(echo ${prof_modules}|tr ':' ' ') >])

@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -16,28 +16,46 @@
 #include "components/mc/ucc_mc.h"
 #include "components/ec/ucc_ec.h"
 
-UCS_CONFIG_DEFINE_ARRAY(cl_types, sizeof(ucc_cl_type_t),
-                        UCS_CONFIG_TYPE_ENUM(ucc_cl_names));
-
 static ucc_config_field_t ucc_lib_config_table[] = {
-    {"CLS", "basic", "Comma separated list of CL components to be used",
-     ucc_offsetof(ucc_lib_config_t, cls), UCC_CONFIG_TYPE_ARRAY(cl_types)},
+    {"CLS",
+     "basic",
+     "Comma separated list of CL components to be used, or \"all\".\n"
+     "Any CL component found in the UCC modules directory can be named.",
+     ucc_offsetof(ucc_lib_config_t, cls),
+     UCC_CONFIG_TYPE_STRING_ARRAY},
 
-    {NULL}
-};
+    {NULL}};
 
 UCC_CONFIG_REGISTER_TABLE(ucc_lib_config_table, "UCC", NULL, ucc_lib_config_t,
                           &ucc_config_global_list)
 
-static inline int ucc_cl_requested(const ucc_lib_config_t *cfg, int cl_type)
+static inline int ucc_cl_requested(
+    const ucc_lib_config_t *cfg, const char *name)
 {
-    int i;
-    for (i = 0; i < cfg->cls.count; i++) {
-        if (cfg->cls.types[i] == cl_type) {
-            return 1;
+    return ucc_config_names_search(&cfg->cls, name) >= 0;
+}
+
+/* Every name in UCC_CLS (except "all") must be a loaded CL component */
+static ucc_status_t ucc_cls_validate(const ucc_lib_config_t *config)
+{
+    ucc_component_framework_t *fw = &ucc_global_config.cl_framework;
+    char                      *avail;
+    unsigned                   i;
+
+    for (i = 0; i < config->cls.count; i++) {
+        if (0 == strcmp(config->cls.names[i], "all") ||
+            NULL != ucc_get_component(fw, config->cls.names[i])) {
+            continue;
         }
+        avail = ucc_get_framework_components_list(fw, ",");
+        ucc_error(
+            "UCC_CLS: unknown CL \"%s\", available: %s",
+            config->cls.names[i],
+            avail ? avail : "none");
+        ucc_free(avail);
+        return UCC_ERR_INVALID_PARAM;
     }
-    return 0;
+    return UCC_OK;
 }
 
 static inline void ucc_copy_lib_params(ucc_lib_params_t *dst,
@@ -104,8 +122,16 @@ static ucc_status_t ucc_cl_lib_init(const ucc_lib_params_t *user_params,
     }
     memset(&b_params, 0, sizeof(ucc_base_lib_params_t));
     ucc_copy_lib_params(&b_params.params, &params);
-    ucc_assert(config->cls.count >= 1);
-    lib->specific_cls_requested = (0 == ucc_cl_requested(config, UCC_CL_ALL));
+    if (config->cls.count == 0) {
+        ucc_error("UCC_CLS is empty");
+        status = UCC_ERR_INVALID_PARAM;
+        goto error;
+    }
+    status = ucc_cls_validate(config);
+    if (UCC_OK != status) {
+        goto error;
+    }
+    lib->specific_cls_requested = (0 == ucc_cl_requested(config, "all"));
     lib->n_cl_libs_opened     = 0;
     for (i = 0; i < n_cls; i++) {
         cl_iface = ucc_derived_of(ucc_global_config.cl_framework.components[i],
@@ -113,7 +139,7 @@ static ucc_status_t ucc_cl_lib_init(const ucc_lib_params_t *user_params,
         /* User requested specific list of CLs and current cl_iface is not part
            of the list: skip it. */
         if (lib->specific_cls_requested &&
-            (0 == ucc_cl_requested(config, cl_iface->type))) {
+            (0 == ucc_cl_requested(config, cl_iface->super.name))) {
             continue;
         }
         status = ucc_cl_lib_config_read(cl_iface, lib->full_prefix, &cl_config);
@@ -152,7 +178,7 @@ static ucc_status_t ucc_cl_lib_init(const ucc_lib_params_t *user_params,
         if (attrs[lib->n_cl_libs_opened].super.attr.thread_mode > highest_tm) {
             highest_tm = attrs[lib->n_cl_libs_opened].super.attr.thread_mode;
         }
-        if (attrs[i].super.attr.thread_mode < lowest_tm) {
+        if (attrs[lib->n_cl_libs_opened].super.attr.thread_mode < lowest_tm) {
             lowest_tm = attrs[lib->n_cl_libs_opened].super.attr.thread_mode;
         }
         lib->n_cl_libs_opened++;
@@ -314,14 +340,19 @@ ucc_status_t ucc_init_version(unsigned api_major_version,
     }
 
     if (UCC_OK != (status = ucc_ec_init(&ec_params))) {
+        ucc_mc_finalize();
         return status;
     }
 
     if (UCC_OK != (status = ucc_sysinfo_init())) {
+        ucc_ec_finalize();
+        ucc_mc_finalize();
         return status;
     }
 
     if (UCC_OK != (status = ucc_sysinfo_get_host_info(&ucc_local_host))) {
+        ucc_ec_finalize();
+        ucc_mc_finalize();
         return status;
     }
 
@@ -340,6 +371,8 @@ ucc_status_t ucc_init_version(unsigned api_major_version,
     if (!lib) {
         ucc_error("failed to allocate %zd bytes for lib_info",
                   sizeof(ucc_lib_info_t));
+        ucc_ec_finalize();
+        ucc_mc_finalize();
         return UCC_ERR_NO_MEMORY;
     }
     lib->full_prefix = strdup(config->full_prefix);
@@ -376,6 +409,9 @@ ucc_status_t ucc_init_version(unsigned api_major_version,
     *lib_p = lib;
     return UCC_OK;
 error:
+    ucc_ec_finalize();
+    ucc_mc_finalize();
+    ucc_free(lib->full_prefix);
     ucc_free(lib);
     return status;
 }

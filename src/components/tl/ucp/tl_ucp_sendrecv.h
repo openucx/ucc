@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * Copyright (c) Meta Platforms, Inc. and affiliates. 2022.
  *
  * See file LICENSE for terms.
@@ -26,16 +26,18 @@
 #define UCC_TL_UCP_MAKE_SEND_TAG(_user_tag, _tag, _rank, _id, _scope_id, _scope)          \
     UCC_TL_UCP_MAKE_TAG(_user_tag, _tag, _rank, _id, _scope_id, _scope)
 
-#define UCC_TL_UCP_MAKE_RECV_TAG(_ucp_tag, _ucp_tag_mask, _user_tag, _tag,     \
-                                 _src, _id, _scope_id, _scope)                 \
+#define UCC_TL_UCP_MAKE_RECV_TAG(                                              \
+    _ucp_tag, _ucp_tag_mask, _user_tag, _tag, _src, _id, _scope_id, _scope)    \
     do {                                                                       \
         ucc_assert((_tag) <= UCC_TL_UCP_MAX_TAG);                              \
         ucc_assert((_src) <= UCC_TL_UCP_MAX_SENDER);                           \
         ucc_assert((_id) <= UCC_TL_UCP_MAX_ID);                                \
+        ucc_assert((uint64_t)(_scope) <= UCC_MASK(UCC_TL_UCP_SCOPE_BITS));     \
+        ucc_assert(                                                            \
+            (uint64_t)(_scope_id) <= UCC_MASK(UCC_TL_UCP_SCOPE_ID_BITS));      \
         (_ucp_tag_mask) = (uint64_t)(-1);                                      \
-        (_ucp_tag) =                                                           \
-            UCC_TL_UCP_MAKE_TAG((_user_tag), (_tag), (_src), (_id),            \
-                                (_scope_id), (_scope)); \
+        (_ucp_tag)      = UCC_TL_UCP_MAKE_TAG(                                 \
+            (_user_tag), (_tag), (_src), (_id), (_scope_id), (_scope));   \
     } while (0)
 
 #define UCC_TL_UCP_CHECK_REQ_STATUS()                                          \

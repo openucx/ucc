@@ -11,7 +11,6 @@
 #include "components/tl/ucc_tl.h"
 #include "components/tl/ucc_tl_log.h"
 #include "components/mc/ucc_mc.h"
-#include "components/cl/ucc_cl_type.h" // for UCC_CL_HIER
 #include "utils/ucc_mpool.h"
 #include "utils/ucc_datastruct.h"
 #include "tl_cuda_ep_hash.h"

@@ -1,7 +1,8 @@
 #
-# Copyright (c) 2025, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# Copyright (c) 2025-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 #
 
+if CL_HIER_ENABLED
 allgather =                          \
 	allgather/allgather.h            \
 	allgather/allgather.c
@@ -65,3 +66,5 @@ libucc_cl_hier_la_LDFLAGS  = -version-info $(SOVERSION) --as-needed
 libucc_cl_hier_la_LIBADD   = $(UCC_TOP_BUILDDIR)/src/libucc.la
 
 include $(top_srcdir)/config/module.am
+
+endif

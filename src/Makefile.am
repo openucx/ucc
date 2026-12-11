@@ -3,9 +3,6 @@
 #
 # See file LICENSE for terms.
 
-cl_dirs = components/cl/basic \
-		  components/cl/hier
-
 mc_dirs = components/mc/cpu
 ec_dirs = components/ec/cpu
 topo_dirs =
@@ -14,10 +11,6 @@ if HAVE_CUDA
 mc_dirs += components/mc/cuda
 ec_dirs += components/ec/cuda
 topo_dirs += components/topo/cuda
-endif
-
-if HAVE_DOCA_UROM
-cl_dirs += components/cl/doca_urom
 endif
 
 if HAVE_ROCM
@@ -29,9 +22,24 @@ if HAVE_IBVERBS
 topo_dirs += components/topo/ib
 endif
 
-SUBDIRS = . $(cl_dirs) $(mc_dirs) $(ec_dirs) $(topo_dirs)
+SUBDIRS = . $(mc_dirs) $(ec_dirs) $(topo_dirs)
 
 include components/tl/makefile.am
+include components/cl/makefile.am
+
+# The CL example template is never built (autogen.sh skips it) but must be
+# shipped so vendors can copy it (see docs/user_guide.md "Adding a vendor CL").
+# It is listed here (not in SUBDIRS) so `make dist` includes it without
+# building it. (No other EXTRA_DIST is defined in this Makefile.am, so use =)
+EXTRA_DIST = \
+	components/cl/example/Makefile.am \
+	components/cl/example/configure.m4 \
+	components/cl/example/cl_example.h \
+	components/cl/example/cl_example.c \
+	components/cl/example/cl_example_lib.c \
+	components/cl/example/cl_example_context.c \
+	components/cl/example/cl_example_team.c \
+	components/cl/example/cl_example_coll.c
 
 lib_LTLIBRARIES  = libucc.la
 noinst_LIBRARIES =
@@ -90,7 +98,6 @@ noinst_HEADERS =                       \
 	components/base/ucc_base_iface.h   \
 	components/cl/ucc_cl.h             \
 	components/cl/ucc_cl_log.h         \
-	components/cl/ucc_cl_type.h        \
 	components/tl/ucc_tl.h             \
 	components/tl/ucc_tl_log.h         \
 	components/mc/ucc_mc.h             \

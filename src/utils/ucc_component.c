@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * See file LICENSE for terms.
  */
 #include "config.h"
@@ -140,6 +140,41 @@ static ucc_status_t ucc_component_load_one(const char *so_path,
     if (!iface) {
         ucc_error("iface %s is NULL in %s object", iface_struct, so_path);
         goto iface_error;
+    }
+    /* Reject modules built against an incompatible ABI (e.g. an older
+       ucc_base_team_params_t layout) so an in-place upgrade cannot silently
+       mix old and new module layouts. Only cl/tl modules are built from
+       UCC_BASE_IFACE_DECLARE and export the ABI version symbol. */
+    if ((0 == strcmp(framework_name, "cl")) ||
+        (0 == strcmp(framework_name, "tl"))) {
+        char           version_sym[IFACE_NAME_LEN_MAX + 16];
+        unsigned long *abi_version;
+
+        ucc_snprintf_safe(
+            version_sym,
+            sizeof(version_sym),
+            "%s%s",
+            iface_struct,
+            UCC_COMPONENT_ABI_VERSION_SUFFIX);
+        dlerror(); /* clear any existing error */
+        abi_version = (unsigned long *)dlsym(handle, version_sym);
+        if (!abi_version) {
+            ucc_error(
+                "module %s was built against an incompatible UCC ABI "
+                "(missing %s); rebuild it against this UCC version",
+                iface_struct,
+                version_sym);
+            goto iface_error;
+        }
+        if (*abi_version != UCC_COMPONENT_ABI_VERSION) {
+            ucc_error(
+                "module %s ABI version %lu is incompatible with %lu; "
+                "rebuild it against this UCC version",
+                iface_struct,
+                (unsigned long)*abi_version,
+                (unsigned long)UCC_COMPONENT_ABI_VERSION);
+            goto iface_error;
+        }
     }
     iface->dl_handle = handle;
     iface->id        = ucc_str_hash_djb2(iface->name);

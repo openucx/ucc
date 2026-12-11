@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * See file LICENSE for terms.
  */
 
@@ -45,12 +45,25 @@ UCC_TEST_F(test_lib_config, modify)
     std::string output = testing::internal::GetCapturedStdout();
     EXPECT_NE(std::string::npos, output.find("UCC_CLS=basic"));
 
-    /* modify known field to unexpected value */
-    /* temporarily commented out due to a bug in UCS which results in segv */
-    // EXPECT_NE(UCC_OK, ucc_lib_config_modify(cfg, "CLS", "_unknown_value"));
+    /* unknown CL names are accepted by config and rejected by ucc_init */
+    EXPECT_EQ(UCC_OK, ucc_lib_config_modify(cfg, "CLS", "_unknown_cl"));
 
     /* modify uknown field */
     EXPECT_NE(UCC_OK,
               ucc_lib_config_modify(cfg, "_UNKNOWN_FIELD", "_unknown_value"));
+    ucc_lib_config_release(cfg);
+}
+
+UCC_TEST_F(test_lib_config, unknown_cl)
+{
+    ucc_lib_config_h cfg;
+    ucc_lib_h        lib;
+    ucc_lib_params_t params = {};
+
+    params.mask             = UCC_LIB_PARAM_FIELD_THREAD_MODE;
+    params.thread_mode      = UCC_THREAD_SINGLE;
+    EXPECT_EQ(UCC_OK, ucc_lib_config_read(NULL, NULL, &cfg));
+    EXPECT_EQ(UCC_OK, ucc_lib_config_modify(cfg, "CLS", "_unknown_cl"));
+    EXPECT_NE(UCC_OK, ucc_init(&params, cfg, &lib));
     ucc_lib_config_release(cfg);
 }

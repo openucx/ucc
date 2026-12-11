@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -58,6 +58,17 @@ UCC_CLASS_INIT_FUNC(ucc_tl_ucp_team_t, ucc_base_context_t *tl_context,
     void          *addr;
 
     UCC_CLASS_CALL_SUPER_INIT(ucc_tl_team_t, &ctx->super, params);
+    if ((params->scope < 0) ||
+        ((uint64_t)params->scope > UCC_MASK(UCC_TL_UCP_SCOPE_BITS)) ||
+        (params->scope_id < 0) ||
+        ((uint64_t)params->scope_id > UCC_MASK(UCC_TL_UCP_SCOPE_ID_BITS))) {
+        tl_error(
+            tl_context->lib,
+            "invalid team scope %d / scope_id %d",
+            params->scope,
+            params->scope_id);
+        return UCC_ERR_INVALID_PARAM;
+    }
     /* TODO: init based on ctx settings and on params: need to check
              if all the necessary ranks mappings are provided */
 

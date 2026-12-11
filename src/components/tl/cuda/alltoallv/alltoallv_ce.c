@@ -641,9 +641,11 @@ ucc_status_t ucc_tl_cuda_alltoallv_ce_setup_copy_engine(
 {
     ucc_status_t status;
 
-    if (ucc_coll_task_is_cl_hier(&task->super)) {
+    if (ucc_coll_task_is_subgroup(&task->super)) {
         tl_trace(
-            lib, "CL hier does not support copy engine, fallback to executor");
+            lib,
+            "subgroup team does not support copy engine, fallback to "
+            "executor");
         task->alltoallv_ce.use_copy_engine = 0;
     } else {
         task->alltoallv_ce.use_copy_engine = lib->cfg.alltoall_use_copy_engine;

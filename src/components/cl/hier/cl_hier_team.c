@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2025, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -133,6 +133,8 @@ UCC_CLASS_INIT_FUNC(ucc_cl_hier_team_t, ucc_base_context_t *cl_context,
         goto err;
     }
 
+    ucc_assert(ctx->super.scope >= 0);
+
     /* initialize base params for ALL tl teams we need to create:
      * for each hier sbgp we have n_tls potentially requested tl teams
      */
@@ -151,9 +153,10 @@ UCC_CLASS_INIT_FUNC(ucc_cl_hier_team_t, ucc_base_context_t *cl_context,
                 d->param.size            = hs->sbgp->group_size;
                 d->param.params.ep       = (uint64_t)hs->sbgp->group_rank;
                 d->param.params.ep_range = UCC_COLLECTIVE_EP_RANGE_CONTIG;
-                d->param.scope           = UCC_CL_HIER;
+                d->param.scope           = ctx->super.scope;
                 d->param.id              = params->id;
                 d->param.scope_id        = i;
+                d->param.flags           = UCC_BASE_TEAM_FLAG_SUBGROUP;
                 d->param.map             = hs->sbgp->map;
                 d->ctx                   = hs->tl_ctxs[t];
                 subset.myrank            = hs->sbgp->group_rank;
