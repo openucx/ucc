@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -43,6 +43,22 @@
  */
 #define ucc_count_leading_zero_bits(_n) \
     ((sizeof(_n) <= 4) ? __builtin_clz((uint32_t)(_n)) : __builtin_clzl(_n))
+
+#define UCC_HASH_FNV1A_64_INIT 0xcbf29ce484222325ULL
+
+/* 64 bit FNV-1a over @len bytes, continuing from @hash */
+static inline uint64_t ucc_hash_fnv1a_64(uint64_t hash, const void *data,
+                                         size_t len)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    size_t         i;
+
+    for (i = 0; i < len; i++) {
+        hash ^= (uint64_t)p[i];
+        hash *= 0x00000100000001b3ULL;
+    }
+    return hash;
+}
 
 /* http://www.cse.yorku.ca/~oz/hash.html - Dan Bernstein string
    hash function */

@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -188,7 +188,7 @@ static ucc_status_t ucc_tl_is_reachable(const ucc_base_team_params_t *params,
     for (i = 0; i < params->size; i++) {
         rank = ucc_ep_map_eval(params->map, i);
         if (use_ctx) {
-            rank = ucc_ep_map_eval(core_team->ctx_map, rank);
+            rank = ucc_ep_map_eval(UCC_TEAM_CTX_MAP(core_team), rank);
         }
         addr_header = UCC_ADDR_STORAGE_RANK_HEADER(addr_storage, rank);
         for (j = 0; j < addr_header->n_components; j++) {
@@ -308,3 +308,39 @@ UCC_CLASS_CLEANUP_FUNC(ucc_tl_team_t)
 }
 
 UCC_CLASS_DEFINE(ucc_tl_team_t, void);
+
+unsigned ucc_tl_teams_cache_caps(ucc_tl_team_t **teams, unsigned n_teams)
+{
+    unsigned        caps = UCC_TEAM_CACHE_CAP_DORMANT |
+                           UCC_TEAM_CACHE_CAP_RESEAT;
+    ucc_tl_iface_t *iface;
+    unsigned        i;
+
+    for (i = 0; i < n_teams; i++) {
+        if (!teams[i]) {
+            continue;
+        }
+        iface = UCC_TL_TEAM_IFACE(teams[i]);
+        if (iface->team.cache_caps &&
+            !(iface->team.cache_caps(&teams[i]->super) &
+              UCC_TEAM_CACHE_CAP_DORMANT)) {
+            caps &= ~UCC_TEAM_CACHE_CAP_DORMANT;
+        }
+        if (!iface->scoll.update_id) {
+            caps &= ~UCC_TEAM_CACHE_CAP_RESEAT;
+        }
+    }
+    return caps;
+}
+
+void ucc_tl_teams_update_id(ucc_tl_team_t **teams, unsigned n_teams,
+                            uint16_t id)
+{
+    unsigned i;
+
+    for (i = 0; i < n_teams; i++) {
+        if (teams[i]) {
+            UCC_TL_TEAM_IFACE(teams[i])->scoll.update_id(&teams[i]->super, id);
+        }
+    }
+}
