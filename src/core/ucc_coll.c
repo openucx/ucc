@@ -44,14 +44,27 @@
 
 #if ENABLE_DEBUG == 1
 static ucc_status_t ucc_check_coll_args(const ucc_coll_args_t *coll_args,
-                                        ucc_rank_t rank)
+                                        ucc_rank_t rank, ucc_rank_t size)
 {
     switch (coll_args->coll_type) {
     case UCC_COLL_TYPE_ALLREDUCE:
+        if (!UCC_IS_INPLACE(*coll_args)) {
+            UCC_BUFFER_INFO_CHECK_DATATYPE(coll_args->src.info,
+                                           coll_args->dst.info);
+        }
+        break;
     case UCC_COLL_TYPE_REDUCE_SCATTER:
         if (!UCC_IS_INPLACE(*coll_args)) {
             UCC_BUFFER_INFO_CHECK_DATATYPE(coll_args->src.info,
                                            coll_args->dst.info);
+            if (coll_args->src.info.count !=
+                coll_args->dst.info.count * size) {
+                ucc_error("reduce_scatter: src count %zu must equal dst "
+                          "count %zu times team size %u",
+                          (size_t)coll_args->src.info.count,
+                          (size_t)coll_args->dst.info.count, size);
+                return UCC_ERR_INVALID_PARAM;
+            }
         }
         break;
     case UCC_COLL_TYPE_REDUCE:
@@ -219,7 +232,7 @@ UCC_CORE_PROFILE_FUNC(ucc_status_t, ucc_collective_init,
         return status;
     }
 
-    status = ucc_check_coll_args(coll_args, team->rank);
+    status = ucc_check_coll_args(coll_args, team->rank, team->size);
     if (ucc_unlikely(status != UCC_OK)) {
         ucc_error("collective arguments check failed");
         return status;
