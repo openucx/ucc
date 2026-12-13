@@ -246,6 +246,45 @@ UCC_TEST_P(test_alltoall_0, single_onesided)
     data_fini_onesided(ctxs);
 }
 
+UCC_TEST_P(test_alltoall_0, onesided_persistent)
+{
+    const int            team_id        = std::get<0>(GetParam());
+    const ucc_datatype_t dtype          = std::get<1>(GetParam());
+    ucc_memory_type_t    mem_type       = std::get<2>(GetParam());
+    gtest_ucc_inplace_t  inplace        = std::get<3>(GetParam());
+    const int            count          = std::get<4>(GetParam());
+    UccTeam_h            reference_team = UccJob::getStaticTeams()[team_id];
+    int                  size           = reference_team->procs.size();
+    ucc_job_env_t        env = {{"UCC_TL_UCP_TUNE", "alltoall:@onesided:inf"}};
+    bool                 is_contig = true;
+    UccJob               job(size, UccJob::UCC_JOB_CTX_GLOBAL_ONESIDED, env);
+    UccTeam_h            team;
+    std::vector<int>     reference_ranks;
+    UccCollCtxVec        ctxs;
+
+    for (auto i = 0; i < reference_team->n_procs; i++) {
+        int rank = reference_team->procs[i].p->job_rank;
+        reference_ranks.push_back(rank);
+        if (is_contig && i > 0 &&
+            (rank - reference_ranks[i - 1] > 1 ||
+             reference_ranks[i - 1] - rank > 1)) {
+            is_contig = false;
+        }
+    }
+    team = job.create_team(reference_ranks, true, is_contig, true);
+    this->set_inplace(inplace);
+    SET_MEM_TYPE(mem_type);
+    data_init(size, dtype, count, ctxs, team, true);
+    UccReq req(team, ctxs);
+    for (auto i = 0; i < 3; i++) {
+        req.start();
+        ASSERT_EQ(UCC_OK, req.wait());
+        EXPECT_EQ(true, data_validate(ctxs));
+        reset(ctxs);
+    }
+    data_fini_onesided(ctxs);
+}
+
 UCC_TEST_P(test_alltoall_0, single_persistent)
 {
     const int            team_id  = std::get<0>(GetParam());
