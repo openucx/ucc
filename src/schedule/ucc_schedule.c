@@ -394,6 +394,7 @@ ucc_status_t ucc_schedule_add_task(ucc_schedule_t *schedule,
 ucc_status_t ucc_schedule_start(ucc_coll_task_t *task)
 {
     ucc_schedule_t *schedule = ucc_derived_of(task, ucc_schedule_t);
+    int             is_frag;
     uint32_t        i;
 
     schedule->n_completed_tasks  = 0;
@@ -401,8 +402,15 @@ ucc_status_t ucc_schedule_start(ucc_coll_task_t *task)
     schedule->super.super.status = UCC_INPROGRESS;
     /* a restart posts every task in normal mode (pipelined: no tasks[]) */
     if (!(task->flags & UCC_COLL_TASK_FLAG_IS_PIPELINED_SCHEDULE)) {
+        /* fragments count dependencies across restarts, their counters are
+           reset by ucc_schedule_pipelined_post() */
+        is_frag = task->schedule && (task->schedule->super.flags &
+                                     UCC_COLL_TASK_FLAG_IS_PIPELINED_SCHEDULE);
         for (i = 0; i < schedule->n_tasks; i++) {
             schedule->tasks[i]->flags &= ~UCC_COLL_TASK_FLAG_ABORT;
+            if (!is_frag) {
+                schedule->tasks[i]->n_deps_satisfied = 0;
+            }
         }
     }
     return ucc_event_manager_notify(&schedule->super,
