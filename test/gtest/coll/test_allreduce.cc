@@ -530,6 +530,7 @@ TYPED_TEST(test_allreduce_alg, sliding_window)
                                 {"UCC_CLS", "all"}};
     UccJob           job(n_procs, UccJob::UCC_JOB_CTX_GLOBAL_ONESIDED, env);
     UccTeam_h        team                     = job.create_team(n_procs);
+    int              repeat                   = 3;
     test_ucp_info_t *ucp_infos = NULL;
     std::vector<ucc_memory_type_t> mt = {UCC_MEMORY_TYPE_HOST};
     ucs_status_t     ucs_status = UCS_OK;
@@ -563,9 +564,12 @@ TYPED_TEST(test_allreduce_alg, sliding_window)
                     UccReq req(team, ctxs);
                     ASSERT_EQ(UCC_OK, req.status);
 
-                    req.start();
-                    req.wait();
-                    EXPECT_EQ(true, this->data_validate(ctxs));
+                    for (auto i = 0; i < repeat; i++) {
+                        req.start();
+                        req.wait();
+                        EXPECT_EQ(true, this->data_validate(ctxs));
+                        this->reset(ctxs);
+                    }
                 }
 
                 free_gwbi(n_procs, ctxs, ucp_infos, inplace == TEST_INPLACE);

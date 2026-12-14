@@ -13,6 +13,11 @@ ucc_status_t ucc_tl_ucp_allreduce_sliding_window_register(
     ucp_mem_map_params_t params = {0};
     ucs_status_t         ucs_status, unmap_status;
 
+    if (ebuf->memh != NULL) {
+        /* registered by an earlier post of this persistent collective */
+        return UCC_OK;
+    }
+
     ebuf->ucp_context = ucp_context;
 
     params.field_mask           = UCP_MEM_MAP_PARAM_FIELD_EXPORTED_MEMH_BUFFER;
@@ -30,6 +35,7 @@ ucc_status_t ucc_tl_ucp_allreduce_sliding_window_register(
                                &ebuf->packed_key_len);
     if (UCS_OK != ucs_status) {
         unmap_status = ucp_mem_unmap(ucp_context, ebuf->memh);
+        ebuf->memh   = NULL;
         tl_error(UCC_TL_TEAM_LIB(tl_team),
             "ucp_rkey_pack() returned error: %s%s",
             ucs_status_string(ucs_status),
