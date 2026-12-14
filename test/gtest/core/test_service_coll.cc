@@ -137,12 +137,12 @@ class test_scoll_keyed : public ucc::test {
 
 /* Two context scoped allreduces over the same ranks, posted in opposite order
    on the two ranks, do not match each other when their keys differ */
-UCC_TEST_F(test_scoll_keyed, overlapping_posts)
+static void scoll_keyed_overlap(uint16_t key0, uint16_t key1)
 {
     UccJob                 job(2, UccJob::UCC_JOB_CTX_GLOBAL);
     UccTeam_h              team   = job.create_team(2);
     int                    map[2] = {0, 1};
-    const uint16_t         key[2] = {5, 6};
+    const uint16_t         key[2] = {key0, key1};
     int32_t                sbuf[2][2], rbuf[2][2];
     ucc_service_coll_req_t *req[2][2];
     ucc_subset_t           subset;
@@ -186,6 +186,17 @@ UCC_TEST_F(test_scoll_keyed, overlapping_posts)
             EXPECT_EQ(UCC_OK, ucc_service_coll_finalize(req[r][c]));
         }
     }
+}
+
+UCC_TEST_F(test_scoll_keyed, overlapping_posts)
+{
+    scoll_keyed_overlap(5, 6);
+}
+
+/* Key 0 is a key of its own: it does not share the tag of an unkeyed post */
+UCC_TEST_F(test_scoll_keyed, key_zero_is_a_key)
+{
+    scoll_keyed_overlap(0, UCC_SERVICE_COLL_KEY_NONE);
 }
 
 class test_service_allgather : public test_service_coll {

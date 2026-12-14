@@ -221,7 +221,7 @@ reused.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `UCC_TEAM_CACHE_ENABLE` | `n` | Enable the team cache. |
-| `UCC_TEAM_CACHE_MAX_SIZE` | `128` | Maximum number of teams the cache of a context tracks, in use or retained. Clamped by `UCC_TEAM_IDS_POOL_SIZE`, see below. |
+| `UCC_TEAM_CACHE_MAX_SIZE` | `128` | Maximum number of teams the cache of a context tracks, in use or retained. |
 | `UCC_TEAM_CACHE_EVICTION` | `fifo` | What to do when the cache is full: `fifo` evicts the oldest retained team, `lfu` the retained team that ran the fewest collectives, `none` leaves the new team uncached. |
 | `UCC_TEAM_CACHE_DERIVED` | `y` | Build derived teams. When off, a create that duplicates a team in use is a full build. |
 | `UCC_TEAM_CACHE_RESEAT` | `n` | Experimental. Reuse a retained derived team for a create with the same membership but a different team id, by moving the team to the new id. Both teams need a team id given by the caller. Needs `UCC_TEAM_CACHE_DERIVED=y`, `UCC_TEAM_CACHE_AGREEMENT=y` and a team whose CLs and TLs can all change their id (TL/UCP today). |
@@ -229,17 +229,14 @@ reused.
 | `UCC_TEAM_CACHE_DISABLE_LINEAR_CHECK` | `n` | Trust the 64 bit membership hash and skip the member by member compare. A hash collision would then reuse the wrong team. |
 | `UCC_TEAM_CACHE_DUMP_STATS` | `n` | Log lookups, hits, misses, inserts and evictions when the context is destroyed. |
 
-A retained team keeps its team id. `UCC_TEAM_CACHE_MAX_SIZE` is therefore
-clamped to the size of the id pool (`UCC_TEAM_IDS_POOL_SIZE` times 64) minus a
-small reserve. The default pool of 32 (2048 ids) allows a cache of about 2000
-teams; raise `UCC_TEAM_IDS_POOL_SIZE` only for a larger one.
-
 ### Requirements and limits
 
 - A team is cacheable only when the create passes
-  `UCC_TEAM_PARAM_FIELD_EP_MAP` and none of the `ORDERING`,
-  `OUTSTANDING_COLLS`, `SYNC_TYPE`, `P2P_CONN`, `MEM_PARAMS` and `EP_LIST`
-  fields. A team created with a requested id above 32751 is not cached.
+  `UCC_TEAM_PARAM_FIELD_EP_MAP`, a team id of at most 32751 in
+  `UCC_TEAM_PARAM_FIELD_ID`, and none of the `ORDERING`, `OUTSTANDING_COLLS`,
+  `SYNC_TYPE`, `P2P_CONN`, `MEM_PARAMS` and `EP_LIST` fields. A team that
+  takes its id from the UCC id pool is built and destroyed as without the
+  cache.
 - **The team cache variables must have the same values on every rank.** A rank
   with different settings does not take part in the agreement its peers wait
   for, and the create hangs. Set them in the launcher environment or in
@@ -265,9 +262,9 @@ all of them build a new team. This keeps reuse safe when teams overlap.
   that team out (no context OOB, a context of one process,
   `UCC_INTERNAL_OOB=0`, TL/UCP not enabled), the cache is switched off for the context. When
   creating it fails at run time, `ucc_context_create` fails.
-- Creates that pass a non-zero `UCC_TEAM_PARAM_FIELD_ID` may be in flight at the same
-  time in any order. Creates without it that overlap in members and in time
-  must be posted in the same order on every member.
+- The agreement of a create is keyed by its team id, so the agreements of
+  creates that are in flight at the same time do not mix. The cache does not
+  change what the CLs and TLs require of overlapping creates.
 - If the agreement itself fails, `ucc_team_create_test` returns the error.
   The handle then belongs to the caller: pass it to `ucc_team_destroy` and do
   not test it again. The other members keep waiting for the failed rank, so

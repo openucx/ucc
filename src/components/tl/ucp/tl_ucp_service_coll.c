@@ -242,9 +242,10 @@ ucc_status_t ucc_tl_ucp_service_allreduce_keyed(ucc_base_team_t *team,
         tl_error(team->context->lib, "key %u is not a coll tag", (unsigned)key);
         return UCC_ERR_INVALID_PARAM;
     }
-    /* Service teams run no regular collectives, so their coll tags are free */
+    /* Service teams run no regular collectives, so their coll tags are free;
+       tag 0 is left to the preconnect */
     return ucc_tl_ucp_service_allreduce_tag(team, sbuf, rbuf, dt, count, op,
-                                            subset, key, task_p);
+                                            subset, key + 1, task_p);
 }
 
 ucc_status_t ucc_tl_ucp_service_allgather(ucc_base_team_t *team, void *sbuf,

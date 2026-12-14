@@ -439,7 +439,6 @@ static ucc_status_t ucc_team_agreement_create_post(
     uint16_t                  reseat_new_id    = 0;
     int                       is_rank0         = (team_rank == 0);
     uint64_t                  proposed_cookie  = 0;
-    uint16_t                  vote_key         = UCC_SERVICE_COLL_KEY_NONE;
     ucc_team_cache_vote_t    *vote;
     ucc_subset_t              subset;
     ucc_status_t              status;
@@ -449,11 +448,6 @@ static ucc_status_t ucc_team_agreement_create_post(
         ucc_error("failed to allocate %zd bytes for a team cache vote",
                   sizeof(*vote));
         return UCC_ERR_NO_MEMORY;
-    }
-    /* The requested id tells the votes of overlapping creates apart */
-    if ((params->mask & UCC_TEAM_PARAM_FIELD_ID) &&
-        (params->id <= UCC_TEAM_ID_MAX)) {
-        vote_key = (uint16_t)params->id;
     }
     if (ucc_team_cache_identity_build(params, &id) == UCC_OK) {
         id_built = 1;
@@ -550,7 +544,8 @@ static ucc_status_t ucc_team_agreement_create_post(
         UCC_TEAM_CACHE_VOTE_LANES,
         UCC_OP_BAND,
         subset,
-        vote_key,
+        /* The requested id tells the votes of overlapping creates apart */
+        (uint16_t)params->id,
         &vote->req);
     if (status < 0) {
         ucc_team_agreement_rollback(cache, handle, action);
@@ -1437,8 +1432,6 @@ static ucc_status_t ucc_team_alloc_id(ucc_team_t *team)
         ucc_subset_t subset = {.map.type   = UCC_EP_MAP_FULL,
                                .map.ep_num = team->size,
                                .myrank     = team->rank};
-        /* Let finished evictions return their ids before voting on the pool */
-        ucc_team_cache_progress_pending(ctx->team_cache);
         /* The allreduce reads sbuf twice, so a release must not change it */
         ucc_spin_lock(&ctx->ids.lock);
         memcpy(snapshot, local, ctx->ids.pool_size * sizeof(uint64_t));

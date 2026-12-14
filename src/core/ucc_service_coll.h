@@ -21,9 +21,10 @@ ucc_status_t ucc_service_allreduce(ucc_team_t *team, void *sbuf, void *rbuf,
                                    ucc_reduction_op_t op, ucc_subset_t subset,
                                    ucc_service_coll_req_t **req);
 
-#define UCC_SERVICE_COLL_KEY_NONE 0
 /* Largest key, the team ids above it are left to the tags a TL reserves */
 #define UCC_SERVICE_COLL_KEY_MAX  32751
+/* Not a key: the post shares the tag of the unkeyed service collectives */
+#define UCC_SERVICE_COLL_KEY_NONE UINT16_MAX
 
 /* Service allreduce over ctx->service_team, addressing context ranks;
    posts with different @key do not match each other, KEY_NONE shares a tag */

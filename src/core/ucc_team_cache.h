@@ -64,8 +64,8 @@ int ucc_team_cache_identity_equal_membership(
 /* Free @identity->members and zero @identity; idempotent */
 void ucc_team_cache_identity_free(ucc_team_cache_identity_t *identity);
 
-/* Non-zero if params->mask has only fields the identity covers and a
-   requested id can key the vote */
+/* Non-zero if params->mask has only fields the identity covers, among them a
+   requested id that can key the vote */
 int  ucc_team_cache_is_cacheable(const ucc_team_params_t *params);
 
 typedef enum ucc_team_cache_action {

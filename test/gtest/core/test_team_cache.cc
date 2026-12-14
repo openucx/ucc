@@ -439,6 +439,9 @@ UCC_TEST_F(test_team_cache, is_cacheable_policy)
     ucc_rank_t        arr[2] = {0, 1};
     ucc_team_params_t p      = make_array_params(arr, 2, 0);
 
+    /* Without a requested id the team would take its id from the pool */
+    EXPECT_EQ(0, ucc_team_cache_is_cacheable(&p));
+    p = make_array_id_params(arr, 2, 0, 0);
     EXPECT_NE(0, ucc_team_cache_is_cacheable(&p));
 
     ucc_team_params_t pknown = p;
@@ -454,6 +457,8 @@ UCC_TEST_F(test_team_cache, is_cacheable_policy)
     pknown.id = UCC_SERVICE_COLL_KEY_MAX + 1;
     EXPECT_EQ(0, ucc_team_cache_is_cacheable(&pknown));
     pknown.id = UCC_TEAM_ID_MAX;
+    EXPECT_EQ(0, ucc_team_cache_is_cacheable(&pknown));
+    pknown.id = (uint64_t)UCC_TEAM_ID_MAX + 1;
     EXPECT_EQ(0, ucc_team_cache_is_cacheable(&pknown));
 
     const uint64_t optional[] = {
@@ -1630,6 +1635,14 @@ static bool is_dormant(ucc_context_t *ctx, const ucc_team_t *handle)
     return false;
 }
 
+/* A team of the first @n_procs processes with the requested id @id, which
+   makes it cacheable. */
+static UccTeam_h id_team(UccJob &job, int n_procs, uint64_t id,
+                         bool is_onesided = false)
+{
+    return job.create_team(n_procs, true, true, is_onesided, (int64_t)id);
+}
+
 /* Run a single barrier collective on a team and assert it completes. */
 static void run_barrier(UccTeam_h &team)
 {
@@ -1648,7 +1661,7 @@ static void dormant_reuse_n(int n_procs)
         8,
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
-    UccTeam_h                    t = job.create_team(n_procs, true);
+    UccTeam_h                    t = id_team(job, n_procs, n_procs);
     std::vector<ucc_team_t *>    tp;
     std::vector<ucc_context_t *> ctx;
     int                          i, cycle;
@@ -1664,7 +1677,7 @@ static void dormant_reuse_n(int n_procs)
         for (i = 0; i < n_procs; i++) {
             ASSERT_TRUE(is_dormant(ctx[i], tp[i])) << "proc " << i;
         }
-        t = job.create_team(n_procs, true);
+        t = id_team(job, n_procs, n_procs);
         for (i = 0; i < n_procs; i++) {
             ASSERT_EQ(tp[i], team_ptr(t, i)) << "proc " << i;
             ASSERT_EQ(UCC_TEAM_CACHE_STATE_LIVE, tp[i]->cache_state);
@@ -1690,23 +1703,20 @@ UCC_TEST_F(test_team_cache_integration, other_flags_no_reuse)
         3,
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
-    UccTeam_h      t1   = job.create_team(2, /*use_team_ep_map=*/true, true,
-                                          /*is_onesided=*/true);
+    UccTeam_h      t1   = id_team(job, 2, 2, /*is_onesided=*/true);
     ucc_team_t    *tp0  = team_ptr(t1, 0);
     ucc_context_t *ctx0 = ctx_ptr(t1, 0);
 
     t1.reset();
     ASSERT_TRUE(is_dormant(ctx0, tp0));
 
-    UccTeam_h t2 = job.create_team(2, /*use_team_ep_map=*/true, true,
-                                   /*is_onesided=*/false);
+    UccTeam_h t2 = id_team(job, 2, 2, /*is_onesided=*/false);
     EXPECT_NE(tp0, team_ptr(t2, 0));
     EXPECT_TRUE(is_dormant(ctx0, tp0));
     run_barrier(t2);
     t2.reset();
 
-    UccTeam_h t3 = job.create_team(2, /*use_team_ep_map=*/true, true,
-                                   /*is_onesided=*/true);
+    UccTeam_h t3 = id_team(job, 2, 2, /*is_onesided=*/true);
     EXPECT_EQ(tp0, team_ptr(t3, 0));
     run_barrier(t3);
 }
@@ -1721,7 +1731,7 @@ UCC_TEST_F(test_team_cache_integration, dormant_reuse)
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
 
-    UccTeam_h   t1         = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h   t1         = id_team(job, 2, 2);
 
     ucc_team_t *tp0_before = team_ptr(t1, 0);
     ucc_team_t *tp1_before = team_ptr(t1, 1);
@@ -1746,7 +1756,7 @@ UCC_TEST_F(test_team_cache_integration, dormant_reuse)
     EXPECT_TRUE(is_dormant(ctx1, tp1_before));
 
     /* Second team, IDENTICAL membership -> re-adopt the dormant team. */
-    UccTeam_h   t2        = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h   t2        = id_team(job, 2, 2);
 
     ucc_team_t *tp0_after = team_ptr(t2, 0);
     ucc_team_t *tp1_after = team_ptr(t2, 1);
@@ -1850,12 +1860,12 @@ UCC_TEST_F(test_team_cache_integration, vote_post_failure_rolls_back)
         3,
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
-    UccTeam_h         t1   = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h         t1   = id_team(job, 2, 2);
     ucc_team_t       *tp0  = team_ptr(t1, 0);
     ucc_context_t    *ctx0 = ctx_ptr(t1, 0);
     ucc_team_cache_t *cache = ctx0->team_cache;
     ucc_rank_t        members[2] = {0, 1};
-    ucc_team_params_t params     = make_array_params(members, 2, 0);
+    ucc_team_params_t params     = make_array_id_params(members, 2, 0, 2);
     ucc_team_h        handle     = NULL;
     ucc_context_h     ctx_h      = ctx0;
 
@@ -1877,7 +1887,7 @@ UCC_TEST_F(test_team_cache_integration, vote_post_failure_rolls_back)
     EXPECT_EQ(UCC_TEAM_CACHE_STATE_DORMANT, tp0->cache_state);
     EXPECT_TRUE(ucc_list_is_empty(&cache->reserved));
 
-    UccTeam_h t2 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h t2 = id_team(job, 2, 2);
     EXPECT_EQ(tp0, team_ptr(t2, 0));
     run_barrier(t2);
 }
@@ -1890,12 +1900,12 @@ UCC_TEST_F(test_team_cache_integration, vote_error_detaches_candidate)
         3,
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
-    UccTeam_h         t1   = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h         t1   = id_team(job, 2, 2);
     ucc_team_t       *tp0  = team_ptr(t1, 0);
     ucc_context_t    *ctx0 = ctx_ptr(t1, 0);
     ucc_team_cache_t *cache = ctx0->team_cache;
     ucc_rank_t        members[2] = {0, 1};
-    ucc_team_params_t params     = make_array_params(members, 2, 0);
+    ucc_team_params_t params     = make_array_id_params(members, 2, 0, 2);
     ucc_team_h        handle     = NULL;
     ucc_context_h     ctx_h      = ctx0;
     uint32_t          size_before;
@@ -1927,7 +1937,7 @@ UCC_TEST_F(test_team_cache_integration, vote_error_detaches_candidate)
     EXPECT_EQ(UCC_OK, destroy_team_blocking(ctx0, handle));
 
     /* Rank 1 still holds its dormant copy; the split vote rebuilds it */
-    UccTeam_h t2 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h t2 = id_team(job, 2, 2);
     run_barrier(t2);
 }
 
@@ -1939,11 +1949,11 @@ UCC_TEST_F(test_team_cache_integration, vote_failure_releases_derive_pin)
         3,
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
-    UccTeam_h         t1         = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h         t1         = id_team(job, 2, 2);
     ucc_team_t       *tp0        = team_ptr(t1, 0);
     ucc_context_t    *ctx0       = ctx_ptr(t1, 0);
     ucc_rank_t        members[2] = {0, 1};
-    ucc_team_params_t params     = make_array_params(members, 2, 0);
+    ucc_team_params_t params     = make_array_id_params(members, 2, 0, 3);
     ucc_team_h        handle     = NULL;
     ucc_context_h     ctx_h      = ctx0;
 
@@ -1993,7 +2003,6 @@ static int cl_team_destroy_fail_calls;
 
 static ucc_status_t cl_team_destroy_done_but_fails(ucc_base_team_t *cl_team);
 static ucc_status_t (*real_cl_team_destroy)(ucc_base_team_t *);
-static bool pool_id_is_free(ucc_context_t *ctx, uint16_t id);
 
 /* A candidate that loses the vote is rebuilt in place. When that teardown
    fails the handle must become terminal and stay the caller's to destroy.
@@ -2004,13 +2013,12 @@ UCC_TEST_F(test_team_cache_integration, lost_vote_teardown_failure)
         3,
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
-    UccTeam_h      t1         = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h      t1         = id_team(job, 2, 2);
     ucc_team_t    *tp[2]      = {team_ptr(t1, 0), team_ptr(t1, 1)};
     ucc_context_t *ctx[2]     = {ctx_ptr(t1, 0), ctx_ptr(t1, 1)};
     ucc_rank_t     members[2] = {0, 1};
     ucc_team_h     handle[2]  = {NULL, NULL};
     ucc_status_t   status[2]  = {UCC_INPROGRESS, UCC_INPROGRESS};
-    uint16_t       id[2]      = {0, 0};
     ucc_cl_iface_t *cl_iface  = UCC_CL_TEAM_IFACE(tp[0]->cl_teams[0]);
     ucc_status_t  (*cl_destroy)(ucc_base_team_t *) = cl_iface->team.destroy;
     int            i;
@@ -2026,7 +2034,7 @@ UCC_TEST_F(test_team_cache_integration, lost_vote_teardown_failure)
         ScopedVoteStub stub(ctx[0], vote_is_lost);
 
         for (i = 0; i < 2; i++) {
-            ucc_team_params_t params = make_array_params(members, 2, i);
+            ucc_team_params_t params = make_array_id_params(members, 2, i, 2);
             ucc_context_h     ctx_h  = ctx[i];
 
             params.mask    |= UCC_TEAM_PARAM_FIELD_EP_RANGE;
@@ -2055,13 +2063,10 @@ UCC_TEST_F(test_team_cache_integration, lost_vote_teardown_failure)
         EXPECT_EQ(UCC_TEAM_CACHE_STATE_NONE, tp[i]->cache_state);
         EXPECT_EQ(0, tp[i]->cache_pending_insert);
         EXPECT_EQ(UCC_ERR_INVALID_PARAM, ucc_team_create_test(handle[i]));
-        id[i] = tp[i]->id;
         EXPECT_EQ(UCC_OK, destroy_team_blocking(ctx[i], handle[i]));
-        EXPECT_FALSE(pool_id_is_free(ctx[i], id[i]))
-            << "id of a team whose teardown failed";
     }
 
-    UccTeam_h t2 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h t2 = id_team(job, 2, 2);
     run_barrier(t2);
 }
 
@@ -2089,29 +2094,25 @@ static bool pool_id_is_free(ucc_context_t *ctx, uint16_t id)
     return (ctx->ids.pool[(id - 1) / 64] & ((uint64_t)1 << ((id - 1) % 64))) != 0;
 }
 
-/* An evicted team whose teardown fails keeps its id: the CL/TL teams that
-   were not destroyed still match traffic on it. */
-UCC_TEST_F(test_team_cache_integration, evict_teardown_failure_keeps_id)
+/* An evicted team whose teardown fails leaves the cache and is not retried;
+   what its CL did not destroy is not freed. */
+UCC_TEST_F(test_team_cache_integration, evict_teardown_failure)
 {
     UccJob job(
         3,
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
-    UccTeam_h         t1       = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h         t1       = id_team(job, 2, 2);
     ucc_team_t       *tp0      = team_ptr(t1, 0);
     ucc_context_t    *ctx0     = ctx_ptr(t1, 0);
     ucc_team_cache_t *cache    = ctx0->team_cache;
-    uint16_t          id       = tp0->id;
     ucc_cl_iface_t   *cl_iface = UCC_CL_TEAM_IFACE(tp0->cl_teams[0]);
     ucc_team_artifacts_t *artifacts;
 
     real_cl_team_destroy = cl_iface->team.destroy;
     ASSERT_NE(nullptr, cache);
-    ASSERT_NE(0, id);
-    ASSERT_EQ(0, id & UCC_TEAM_ID_EXTERNAL_BIT);
     t1.reset();
     ASSERT_TRUE(is_dormant(ctx0, tp0));
-    ASSERT_FALSE(pool_id_is_free(ctx0, id));
 
     /* The test's own reference shows whether the team dropped its one */
     artifacts = ucc_team_artifacts_get(tp0->artifacts);
@@ -2130,41 +2131,36 @@ UCC_TEST_F(test_team_cache_integration, evict_teardown_failure_keeps_id)
 
     EXPECT_TRUE(ucc_list_is_empty(&cache->pending_destroy));
     EXPECT_EQ(0u, cache->size);
-    EXPECT_FALSE(pool_id_is_free(ctx0, id)) << "id of a half-destroyed team";
     EXPECT_EQ(1, artifacts->refcount) << "the rest of the team was not freed";
     ucc_team_artifacts_put(artifacts);
 
-    UccTeam_h t2 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h t2 = id_team(job, 2, 2);
     run_barrier(t2);
 }
 
 /* An evicted team whose destroy stays in progress is finished by context
-   progress alone, which returns its id to the pool. */
+   progress alone. */
 UCC_TEST_F(test_team_cache_integration, evict_in_progress_driven_by_ctx)
 {
     UccJob job(
         3,
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
-    UccTeam_h         t1       = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h         t1       = id_team(job, 2, 2);
     ucc_team_t       *tp0      = team_ptr(t1, 0);
     ucc_context_t    *ctx0     = ctx_ptr(t1, 0);
     ucc_team_cache_t *cache    = ctx0->team_cache;
-    uint16_t          id       = tp0->id;
     ucc_cl_iface_t   *cl_iface = UCC_CL_TEAM_IFACE(tp0->cl_teams[0]);
     ucc_status_t    (*cl_destroy)(ucc_base_team_t *) = cl_iface->team.destroy;
     uint64_t          i, max_calls;
 
     ASSERT_NE(nullptr, cache);
-    ASSERT_NE(0, id);
-    ASSERT_EQ(0, id & UCC_TEAM_ID_EXTERNAL_BIT);
     t1.reset();
     ASSERT_TRUE(is_dormant(ctx0, tp0));
 
     cl_iface->team.destroy = cl_team_destroy_in_progress;
     EXPECT_EQ(UCC_OK, ucc_team_cache_evict_one(cache));
     EXPECT_EQ(1u, ucc_list_length(&cache->pending_destroy));
-    EXPECT_FALSE(pool_id_is_free(ctx0, id));
     cl_iface->team.destroy = cl_destroy;
 
     /* Nothing but the registered progress callback may finish the destroy */
@@ -2174,32 +2170,29 @@ UCC_TEST_F(test_team_cache_integration, evict_in_progress_driven_by_ctx)
         ucc_context_progress(ctx0);
     }
     EXPECT_TRUE(ucc_list_is_empty(&cache->pending_destroy));
-    EXPECT_TRUE(pool_id_is_free(ctx0, id));
 
-    UccTeam_h t2 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h t2 = id_team(job, 2, 2);
     run_barrier(t2);
 }
 
 /* A child derived from a live parent pins the parent's artifacts, not the
-   parent: once the parent is evicted the child may draw the parent's old id. */
-UCC_TEST_F(test_team_cache_integration, derived_child_reuses_evicted_parent_id)
+   parent: the parent may be evicted while the child is still being created. */
+UCC_TEST_F(test_team_cache_integration, derived_child_outlives_evicted_parent)
 {
     UccJob job(
         3,
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
-    UccTeam_h      t1         = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h      t1         = id_team(job, 2, 2);
     ucc_context_t *ctx[2]     = {ctx_ptr(t1, 0), ctx_ptr(t1, 1)};
-    uint16_t       parent_id  = team_ptr(t1, 0)->id;
+    const uint16_t child_id   = (uint16_t)(3 | UCC_TEAM_ID_EXTERNAL_BIT);
     ucc_rank_t     members[2] = {0, 1};
     ucc_team_h     child[2]   = {NULL, NULL};
     ucc_status_t   status[2]  = {UCC_INPROGRESS, UCC_INPROGRESS};
     int            i;
 
-    ASSERT_NE(0, parent_id);
-    ASSERT_EQ(0, parent_id & UCC_TEAM_ID_EXTERNAL_BIT);
     for (i = 0; i < 2; i++) {
-        ucc_team_params_t params = make_array_params(members, 2, i);
+        ucc_team_params_t params = make_array_id_params(members, 2, i, 3);
         ucc_context_h     ctx_h  = ctx[i];
 
         params.mask    |= UCC_TEAM_PARAM_FIELD_EP_RANGE;
@@ -2209,11 +2202,11 @@ UCC_TEST_F(test_team_cache_integration, derived_child_reuses_evicted_parent_id)
                   ((ucc_team_t *)child[i])->cache_vote->local_action);
     }
 
-    /* Retire the parent and return its id before the child draws one */
+    /* Retire the parent before the child is built */
     t1.reset();
     for (i = 0; i < 2; i++) {
         ASSERT_EQ(UCC_OK, ucc_team_cache_evict_one(ctx[i]->team_cache));
-        ASSERT_TRUE(pool_id_is_free(ctx[i], parent_id));
+        ASSERT_EQ(0u, ctx[i]->team_cache->size);
     }
 
     while (status[0] == UCC_INPROGRESS || status[1] == UCC_INPROGRESS) {
@@ -2226,7 +2219,7 @@ UCC_TEST_F(test_team_cache_integration, derived_child_reuses_evicted_parent_id)
     }
     for (i = 0; i < 2; i++) {
         EXPECT_EQ(UCC_OK, status[i]);
-        EXPECT_EQ(parent_id, ((ucc_team_t *)child[i])->id);
+        EXPECT_EQ(child_id, ((ucc_team_t *)child[i])->id);
         EXPECT_EQ(UCC_OK, destroy_team_blocking(ctx[i], child[i]));
     }
 }
@@ -2443,23 +2436,22 @@ UCC_TEST_F(test_team_cache_integration, service_team_failure_fails_ctx)
    cache full), then create T3{4p}: admission evicts T1 and drains its destroy
    synchronously; T3 lands in the freed slot.  Asserts evictions >= 1 and
    size <= max_size. */
-UCC_TEST_F(test_team_cache_integration, evict_id_release_on_evict)
+UCC_TEST_F(test_team_cache_integration, evict_on_full_cache)
 {
     UccJob job(
         4,
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y"),
          ucc_env_var_t("UCC_TEAM_CACHE_MAX_SIZE", "2"),
-         ucc_env_var_t("UCC_TEAM_CACHE_EVICTION", "fifo"),
-         ucc_env_var_t("UCC_TEAM_IDS_POOL_SIZE", "1")});
+         ucc_env_var_t("UCC_TEAM_CACHE_EVICTION", "fifo")});
 
-    UccTeam_h t1 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h t1 = id_team(job, 2, 2);
     ASSERT_NE(nullptr, t1);
     EXPECT_EQ(UCC_TEAM_CACHE_STATE_LIVE, team_ptr(t1)->cache_state);
     run_barrier(t1);
     t1.reset(); /* T1 -> DORMANT (slot 1) */
 
-    UccTeam_h t2 = job.create_team(3, /*use_team_ep_map=*/true);
+    UccTeam_h t2 = id_team(job, 3, 3);
     ASSERT_NE(nullptr, t2);
     EXPECT_EQ(UCC_TEAM_CACHE_STATE_LIVE, team_ptr(t2)->cache_state);
     run_barrier(t2);
@@ -2471,7 +2463,7 @@ UCC_TEST_F(test_team_cache_integration, evict_id_release_on_evict)
 
     t2.reset(); /* T2 -> DORMANT (slot 2, cache full) */
 
-    UccTeam_h t3 = job.create_team(4, /*use_team_ep_map=*/true);
+    UccTeam_h t3 = id_team(job, 4, 4);
     ASSERT_NE(nullptr, t3);
     run_barrier(t3);
 
@@ -2482,17 +2474,15 @@ UCC_TEST_F(test_team_cache_integration, evict_id_release_on_evict)
         << "pending destroys must complete synchronously in gtest context";
 }
 
-/* Pool-pressure headroom: six DISTINCT-membership teams churned through a 2-slot
-   cache + size-1 ID pool. */
-UCC_TEST_F(test_team_cache_integration, id_pool_headroom_with_dormant_teams)
+/* Six DISTINCT-membership teams churned through a 2-slot cache. */
+UCC_TEST_F(test_team_cache_integration, evict_across_distinct_teams)
 {
     UccJob job(
         16,
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y"),
          ucc_env_var_t("UCC_TEAM_CACHE_MAX_SIZE", "2"),
-         ucc_env_var_t("UCC_TEAM_CACHE_EVICTION", "fifo"),
-         ucc_env_var_t("UCC_TEAM_IDS_POOL_SIZE", "1")});
+         ucc_env_var_t("UCC_TEAM_CACHE_EVICTION", "fifo")});
 
     ucc_context_t    *ctx0   = nullptr;
     ucc_team_cache_t *cache  = nullptr;
@@ -2500,7 +2490,7 @@ UCC_TEST_F(test_team_cache_integration, id_pool_headroom_with_dormant_teams)
     const int         kTeams = 6;
     for (int i = 0; i < kTeams; i++) {
         int sz = 2 + i; /* sizes 2..7, all distinct, all fit in a 16-proc job */
-        UccTeam_h t = job.create_team(sz, /*use_team_ep_map=*/true);
+        UccTeam_h t = id_team(job, sz, sz);
         ASSERT_NE(nullptr, t)
             << "create_team must succeed (no UCC_ERR_NO_RESOURCE) at team "
             << i;
@@ -2528,7 +2518,7 @@ UCC_TEST_F(test_team_cache_integration, dump_stats_integration_knob_on)
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y"),
          ucc_env_var_t("UCC_TEAM_CACHE_DUMP_STATS", "y")});
 
-    UccTeam_h t = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h t = id_team(job, 2, 2);
     ASSERT_NE(nullptr, t);
 
     ucc_context_t *ctx = ctx_ptr(t, 0);
@@ -2544,7 +2534,7 @@ UCC_TEST_F(test_team_cache_integration, dump_stats_integration_knob_on)
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y"),
          ucc_env_var_t("UCC_TEAM_CACHE_DUMP_STATS", "n")});
 
-    UccTeam_h t_off = job_off.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h t_off = id_team(job_off, 2, 2);
     ASSERT_NE(nullptr, t_off);
 
     ucc_context_t *ctx_off = ctx_ptr(t_off, 0);
@@ -2565,7 +2555,7 @@ UCC_TEST_F(test_team_cache_integration, disable_linear_check_accepted)
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y"),
          ucc_env_var_t("UCC_TEAM_CACHE_DISABLE_LINEAR_CHECK", "y")});
 
-    UccTeam_h t1 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h t1 = id_team(job, 2, 2);
     ASSERT_NE(nullptr, t1);
 
     ucc_team_t    *tp0_before = team_ptr(t1, 0);
@@ -2578,7 +2568,7 @@ UCC_TEST_F(test_team_cache_integration, disable_linear_check_accepted)
     t1.reset();
     EXPECT_TRUE(is_dormant(ctx0, tp0_before));
 
-    UccTeam_h t2 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h t2 = id_team(job, 2, 2);
     ASSERT_NE(nullptr, t2);
 
     ucc_team_t *tp0_after = team_ptr(t2, 0);
@@ -2691,7 +2681,7 @@ UCC_TEST_F(test_team_cache_integration, derived_coexist_interleaved)
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
 
-    UccTeam_h   t1 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h   t1 = id_team(job, 2, 2);
 
     ucc_team_t *p0 = team_ptr(t1, 0);
     ucc_team_t *p1 = team_ptr(t1, 1);
@@ -2700,18 +2690,18 @@ UCC_TEST_F(test_team_cache_integration, derived_coexist_interleaved)
     ASSERT_NE(nullptr, p0->artifacts);
     run_barrier(t1);
 
-    UccTeam_h   t2 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h   t2 = id_team(job, 2, 3);
 
     ucc_team_t *d0 = team_ptr(t2, 0);
     ucc_team_t *d1 = team_ptr(t2, 1);
 
-    /* Derivation fired: distinct object per proc, is_derived, not itself cached
-       (NONE), sharing the parent's artifacts holder. */
+    /* Derivation fired: distinct object per proc, is_derived, cached under its
+       own id, sharing the parent's artifacts holder. */
     ASSERT_EQ(1, d0->is_derived);
     EXPECT_EQ(1, d1->is_derived);
     EXPECT_NE(p0, d0);
     EXPECT_NE(p1, d1);
-    EXPECT_EQ(UCC_TEAM_CACHE_STATE_NONE, d0->cache_state);
+    EXPECT_EQ(UCC_TEAM_CACHE_STATE_LIVE, d0->cache_state);
     EXPECT_EQ(p0->artifacts, d0->artifacts);
     EXPECT_EQ(p1->artifacts, d1->artifacts);
     EXPECT_GE(d0->artifacts->refcount, 2);
@@ -2754,7 +2744,7 @@ UCC_TEST_F(test_team_cache_integration, hier_dormant_and_derived)
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y"),
          ucc_env_var_t("UCC_CLS", "basic,hier")});
-    UccTeam_h      t1   = job.create_team(16, /*use_team_ep_map=*/true);
+    UccTeam_h      t1   = id_team(job, 16, 16);
     ucc_team_t    *tp0  = team_ptr(t1, 0);
     ucc_context_t *ctx0 = ctx_ptr(t1, 0);
     bool           hier = false;
@@ -2769,7 +2759,7 @@ UCC_TEST_F(test_team_cache_integration, hier_dormant_and_derived)
     }
     ASSERT_TRUE(hier) << "the team has no CL/HIER team";
 
-    UccTeam_h t2 = job.create_team(16, /*use_team_ep_map=*/true);
+    UccTeam_h t2 = id_team(job, 16, 17);
     EXPECT_NE(0, team_ptr(t2, 0)->is_derived);
     EXPECT_EQ(tp0->artifacts, team_ptr(t2, 0)->artifacts);
     run_barrier(t2);
@@ -2780,7 +2770,7 @@ UCC_TEST_F(test_team_cache_integration, hier_dormant_and_derived)
     t1.reset();
     EXPECT_TRUE(is_dormant(ctx0, tp0));
 
-    UccTeam_h t3 = job.create_team(16, /*use_team_ep_map=*/true);
+    UccTeam_h t3 = id_team(job, 16, 16);
     EXPECT_EQ(tp0, team_ptr(t3, 0));
     run_barrier(t3);
 }
@@ -2795,7 +2785,7 @@ UCC_TEST_F(test_team_cache_integration, derived_reseat_knob_defaults)
             UccJob::UCC_JOB_CTX_GLOBAL,
             {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
 
-        UccTeam_h t1 = job.create_team(2, /*use_team_ep_map=*/true);
+        UccTeam_h t1 = id_team(job, 2, 2);
         ASSERT_NE(nullptr, t1);
         ucc_context_t *ctx0 = ctx_ptr(t1, 0);
         ASSERT_NE(nullptr, ctx0->team_cache);
@@ -2820,7 +2810,7 @@ UCC_TEST_F(test_team_cache_integration, derived_reseat_knob_defaults)
              ucc_env_var_t("UCC_TEAM_CACHE_DERIVED", "n"),
              ucc_env_var_t("UCC_TEAM_CACHE_RESEAT", "y")});
 
-        UccTeam_h t1 = job.create_team(2, /*use_team_ep_map=*/true);
+        UccTeam_h t1 = id_team(job, 2, 2);
         ASSERT_NE(nullptr, t1);
         ucc_context_t *ctx0 = ctx_ptr(t1, 0);
         ASSERT_NE(nullptr, ctx0->team_cache);
@@ -2844,7 +2834,7 @@ UCC_TEST_F(test_team_cache_integration, persistent_handle_blocks_dormant_admissi
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
 
-    UccTeam_h      t1   = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h      t1   = id_team(job, 2, 2);
     ucc_context_t *ctx0 = ctx_ptr(t1, 0);
     ASSERT_NE(nullptr, ctx0->team_cache);
     EXPECT_EQ(UCC_TEAM_CACHE_STATE_LIVE, team_ptr(t1, 0)->cache_state);
@@ -3076,7 +3066,7 @@ UCC_TEST_F(test_team_cache_integration, agreement_off_no_evict_no_reseat)
          ucc_env_var_t("UCC_TEAM_CACHE_EVICTION", "fifo"),
          ucc_env_var_t("UCC_TEAM_CACHE_RESEAT", "y"),
          ucc_env_var_t("UCC_TEAM_CACHE_MAX_SIZE", "1")});
-    UccTeam_h         t1    = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h         t1    = id_team(job, 2, 2);
     ucc_team_t       *tp0   = team_ptr(t1, 0);
     ucc_context_t    *ctx0  = ctx_ptr(t1, 0);
     ucc_team_cache_t *cache = ctx0->team_cache;
@@ -3090,7 +3080,7 @@ UCC_TEST_F(test_team_cache_integration, agreement_off_no_evict_no_reseat)
     t1.reset();
     ASSERT_TRUE(is_dormant(ctx0, tp0));
     {
-        UccTeam_h t2 = job.create_team(3, /*use_team_ep_map=*/true);
+        UccTeam_h t2 = id_team(job, 3, 3);
 
         EXPECT_EQ(UCC_TEAM_CACHE_STATE_NONE, team_ptr(t2, 0)->cache_state);
         run_barrier(t2);
@@ -3098,7 +3088,7 @@ UCC_TEST_F(test_team_cache_integration, agreement_off_no_evict_no_reseat)
     EXPECT_TRUE(is_dormant(ctx0, tp0));
     EXPECT_EQ(0u, cache->stats.evictions);
 
-    UccTeam_h t3 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h t3 = id_team(job, 2, 2);
     EXPECT_EQ(tp0, team_ptr(t3, 0));
     run_barrier(t3);
 }
@@ -3112,8 +3102,8 @@ UCC_TEST_F(test_team_cache_integration, agreement_off_derive)
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y"),
          ucc_env_var_t("UCC_TEAM_CACHE_AGREEMENT", "n")});
-    UccTeam_h   t1 = job.create_team(2, /*use_team_ep_map=*/true);
-    UccTeam_h   t2 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h   t1 = id_team(job, 2, 2);
+    UccTeam_h   t2 = id_team(job, 2, 3);
     ucc_team_t *p0 = team_ptr(t1, 0);
     ucc_team_t *d0 = team_ptr(t2, 0);
     ucc_team_t *d1 = team_ptr(t2, 1);
@@ -3127,11 +3117,11 @@ UCC_TEST_F(test_team_cache_integration, agreement_off_derive)
     run_barrier(t2);
     run_barrier(t1);
 
-    /* With pool ids its identity equals the parent's, so it stays uncached
-       and the next identical create derives again */
-    EXPECT_EQ(UCC_TEAM_CACHE_STATE_NONE, d0->cache_state);
+    /* Its own id makes it cacheable, so the next identical create adopts it */
+    EXPECT_EQ(UCC_TEAM_CACHE_STATE_LIVE, d0->cache_state);
     t2.reset();
-    t2 = job.create_team(2, /*use_team_ep_map=*/true);
+    t2 = id_team(job, 2, 3);
+    EXPECT_EQ(d0, team_ptr(t2, 0));
     EXPECT_NE(0, team_ptr(t2, 0)->is_derived);
     EXPECT_EQ(p0->artifacts, team_ptr(t2, 0)->artifacts);
     run_barrier(t2);
@@ -3160,7 +3150,7 @@ static void tl_veto(bool agreement)
          ucc_env_var_t("UCC_TEAM_CACHE_AGREEMENT", agreement ? "y" : "n"),
          ucc_env_var_t("UCC_CLS", "basic"),
          ucc_env_var_t("UCC_CL_BASIC_TLS", "ucp")});
-    UccTeam_h       t1     = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h       t1     = id_team(job, 2, 2);
     ucc_team_t     *tp[2]  = {team_ptr(t1, 0), team_ptr(t1, 1)};
     ucc_context_t  *ctx[2] = {ctx_ptr(t1, 0), ctx_ptr(t1, 1)};
     ucc_tl_team_t  *tl     = ucc_derived_of(tp[0]->cl_teams[0],
@@ -3178,7 +3168,7 @@ static void tl_veto(bool agreement)
     EXPECT_TRUE(is_dormant(ctx[1], tp[1]));
 
     /* Rank 1 offers its dormant team, loses the vote and rebuilds it */
-    UccTeam_h t2 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h t2 = id_team(job, 2, 2);
     run_barrier(t2);
     EXPECT_EQ(tp[1], team_ptr(t2, 1));
     EXPECT_EQ(team_ptr(t2, 0)->id, team_ptr(t2, 1)->id);
@@ -3271,7 +3261,7 @@ UCC_TEST_F(test_team_cache_integration, knob_eviction_none)
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y"),
          ucc_env_var_t("UCC_TEAM_CACHE_EVICTION", "none"),
          ucc_env_var_t("UCC_TEAM_CACHE_MAX_SIZE", "1")});
-    UccTeam_h         t1    = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h         t1    = id_team(job, 2, 2);
     ucc_team_t       *tp0   = team_ptr(t1, 0);
     ucc_context_t    *ctx0  = ctx_ptr(t1, 0);
     ucc_team_cache_t *cache = ctx0->team_cache;
@@ -3282,7 +3272,7 @@ UCC_TEST_F(test_team_cache_integration, knob_eviction_none)
     t1.reset();
     ASSERT_TRUE(is_dormant(ctx0, tp0));
     {
-        UccTeam_h t2 = job.create_team(3, /*use_team_ep_map=*/true);
+        UccTeam_h t2 = id_team(job, 3, 3);
 
         EXPECT_EQ(UCC_TEAM_CACHE_STATE_NONE, team_ptr(t2, 0)->cache_state);
         run_barrier(t2);
@@ -3291,7 +3281,7 @@ UCC_TEST_F(test_team_cache_integration, knob_eviction_none)
     EXPECT_EQ(0u, cache->stats.evictions);
     EXPECT_EQ(1u, cache->size);
 
-    UccTeam_h t3 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h t3 = id_team(job, 2, 2);
     EXPECT_EQ(tp0, team_ptr(t3, 0));
     run_barrier(t3);
 }
@@ -3307,8 +3297,8 @@ UCC_TEST_F(test_team_cache_integration, knob_eviction_lfu)
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y"),
          ucc_env_var_t("UCC_TEAM_CACHE_EVICTION", "lfu"),
          ucc_env_var_t("UCC_TEAM_CACHE_MAX_SIZE", "2")});
-    UccTeam_h         t1    = job.create_team(2, /*use_team_ep_map=*/true);
-    UccTeam_h         t2    = job.create_team(3, /*use_team_ep_map=*/true);
+    UccTeam_h         t1    = id_team(job, 2, 2);
+    UccTeam_h         t2    = id_team(job, 3, 3);
     ucc_team_t       *a0    = team_ptr(t1, 0);
     ucc_team_t       *b0    = team_ptr(t2, 0);
     ucc_context_t    *ctx0  = ctx_ptr(t1, 0);
@@ -3327,13 +3317,13 @@ UCC_TEST_F(test_team_cache_integration, knob_eviction_lfu)
     ASSERT_TRUE(is_dormant(ctx0, a0));
     ASSERT_TRUE(is_dormant(ctx0, b0));
 
-    UccTeam_h t3 = job.create_team(4, /*use_team_ep_map=*/true);
+    UccTeam_h t3 = id_team(job, 4, 4);
     run_barrier(t3);
     EXPECT_EQ(1u, cache->stats.evictions);
     EXPECT_TRUE(is_dormant(ctx0, a0));
     EXPECT_LE(cache->size, cache->max_size);
 
-    UccTeam_h t4 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h t4 = id_team(job, 2, 2);
     EXPECT_EQ(a0, team_ptr(t4, 0));
     run_barrier(t4);
 }
@@ -3351,8 +3341,8 @@ UCC_TEST_F(test_team_cache_integration, knob_max_size_zero)
     int               i;
 
     for (i = 0; i < 3; i++) {
-        UccTeam_h t1 = job.create_team(2, /*use_team_ep_map=*/true);
-        UccTeam_h t2 = job.create_team(2, /*use_team_ep_map=*/true);
+        UccTeam_h t1 = id_team(job, 2, 2);
+        UccTeam_h t2 = id_team(job, 2, 3);
 
         cache = ctx_ptr(t1, 0)->team_cache;
         ASSERT_NE(nullptr, cache);
@@ -3380,7 +3370,7 @@ UCC_TEST_F(test_team_cache_integration, knob_max_size_one)
     int               i;
 
     for (i = 0; i < 3; i++) {
-        UccTeam_h      t    = job.create_team(2 + i, /*use_team_ep_map=*/true);
+        UccTeam_h      t    = id_team(job, 2 + i, 2 + i);
         ucc_team_t    *tp   = team_ptr(t, 0);
         ucc_context_t *ctx0 = ctx_ptr(t, 0);
 
@@ -3394,33 +3384,13 @@ UCC_TEST_F(test_team_cache_integration, knob_max_size_one)
         EXPECT_EQ(1u, cache->size);
     }
     /* A live team is not evictable: the next one stays uncached */
-    UccTeam_h t1 = job.create_team(2, /*use_team_ep_map=*/true);
-    UccTeam_h t2 = job.create_team(3, /*use_team_ep_map=*/true);
+    UccTeam_h t1 = id_team(job, 2, 2);
+    UccTeam_h t2 = id_team(job, 3, 3);
 
     EXPECT_EQ(UCC_TEAM_CACHE_STATE_LIVE, team_ptr(t1, 0)->cache_state);
     EXPECT_EQ(UCC_TEAM_CACHE_STATE_NONE, team_ptr(t2, 0)->cache_state);
     run_barrier(t1);
     run_barrier(t2);
-}
-
-/* MAX_SIZE above what the id pool can back is clamped below the pool size */
-UCC_TEST_F(test_team_cache_integration, knob_max_size_clamped)
-{
-    ScopedEnv max_guard("UCC_TEAM_CACHE_MAX_SIZE");
-    ScopedEnv pool_guard("UCC_TEAM_IDS_POOL_SIZE");
-    UccJob    job(
-        2,
-        UccJob::UCC_JOB_CTX_GLOBAL,
-        {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y"),
-         ucc_env_var_t("UCC_TEAM_CACHE_MAX_SIZE", "1000"),
-         ucc_env_var_t("UCC_TEAM_IDS_POOL_SIZE", "1")});
-    UccTeam_h         t     = job.create_team(2, /*use_team_ep_map=*/true);
-    ucc_team_cache_t *cache = ctx_ptr(t, 0)->team_cache;
-
-    ASSERT_NE(nullptr, cache);
-    EXPECT_GT(cache->max_size, 0u);
-    EXPECT_LT(cache->max_size, 63u);
-    run_barrier(t);
 }
 
 /* DERIVED=n: a second team over a live membership is built from scratch */
@@ -3432,8 +3402,8 @@ UCC_TEST_F(test_team_cache_integration, knob_derived_off)
         UccJob::UCC_JOB_CTX_GLOBAL,
         {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y"),
          ucc_env_var_t("UCC_TEAM_CACHE_DERIVED", "n")});
-    UccTeam_h   t1 = job.create_team(2, /*use_team_ep_map=*/true);
-    UccTeam_h   t2 = job.create_team(2, /*use_team_ep_map=*/true);
+    UccTeam_h   t1 = id_team(job, 2, 2);
+    UccTeam_h   t2 = id_team(job, 2, 3);
     ucc_team_t *p0 = team_ptr(t1, 0);
     ucc_team_t *d0 = team_ptr(t2, 0);
 
@@ -3444,7 +3414,7 @@ UCC_TEST_F(test_team_cache_integration, knob_derived_off)
     t2.reset();
     /* The dormant-reuse path is unaffected by the knob */
     t1.reset();
-    t1 = job.create_team(2, /*use_team_ep_map=*/true);
+    t1 = id_team(job, 2, 2);
     EXPECT_EQ(p0, team_ptr(t1, 0));
     run_barrier(t1);
 }
@@ -3509,4 +3479,28 @@ UCC_TEST_F(test_team_cache_integration, exact_reuse_needs_same_cookie)
 UCC_TEST_F(test_team_cache_integration, exact_reuse_declines_zero_cookie)
 {
     exact_reuse_cookie(true);
+}
+
+/* Cache on, no requested id: the team takes its id from the pool and is
+   neither voted on nor retained. */
+UCC_TEST_F(test_team_cache_integration, no_id_stays_uncached)
+{
+    UccJob job(
+        3,
+        UccJob::UCC_JOB_CTX_GLOBAL,
+        {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
+    UccTeam_h         n1    = job.create_team(2, /*use_team_ep_map=*/true);
+    ucc_team_cache_t *cache = ctx_ptr(n1, 0)->team_cache;
+
+    ASSERT_NE(nullptr, cache);
+    EXPECT_EQ(UCC_TEAM_CACHE_STATE_NONE, team_ptr(n1, 0)->cache_state);
+    EXPECT_EQ(0u, cache->size);
+    EXPECT_EQ(0u, cache->stats.lookups);
+    EXPECT_EQ(0u, cache->stats.inserts);
+    run_barrier(n1);
+    n1.reset();
+    EXPECT_TRUE(ucc_list_is_empty(&cache->dormant));
+
+    UccTeam_h n2 = job.create_team(2, /*use_team_ep_map=*/true);
+    run_barrier(n2);
 }

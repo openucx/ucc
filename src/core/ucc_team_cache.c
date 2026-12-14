@@ -289,10 +289,9 @@ int ucc_team_cache_is_cacheable(const ucc_team_params_t *params)
                        UCC_TEAM_PARAM_FIELD_OOB | UCC_TEAM_PARAM_FIELD_EP_MAP |
                        UCC_TEAM_PARAM_FIELD_ID | UCC_TEAM_PARAM_FIELD_FLAGS;
 
-    /* The vote of such an id would have no key of its own */
-    if ((params->mask & UCC_TEAM_PARAM_FIELD_ID) &&
-        (params->id > UCC_SERVICE_COLL_KEY_MAX) &&
-        (params->id <= UCC_TEAM_ID_MAX)) {
+    /* Only a requested id gives the vote a key and keeps the id pool free */
+    if (!(params->mask & UCC_TEAM_PARAM_FIELD_ID) ||
+        (params->id > UCC_SERVICE_COLL_KEY_MAX)) {
         return 0;
     }
     return (params->mask & ~covered) == 0;
@@ -589,7 +588,7 @@ void ucc_team_cache_admit(ucc_team_t *team)
     if (cache->eviction != UCC_TEAM_CACHE_EVICTION_NONE && full) {
         if (UCC_ERR_NO_RESOURCE == ucc_team_cache_evict_one(cache)) {
             ucc_debug(
-                "team cache at pool-safe capacity (size=%u/%u), all entries "
+                "team cache at capacity (size=%u/%u), all entries "
                 "live; admitting team %p (hash=0x%" PRIx64 ") un-cached",
                 cache->size,
                 cache->max_size,
@@ -681,8 +680,7 @@ void ucc_team_cache_progress_pending(ucc_team_cache_t *cache)
             ucc_spin_unlock(&cache->lock);
         } else if (status == UCC_OK) {
             ucc_debug("team cache: evicted team destroy complete "
-                      "(UCC_OK, id=%u); team-id pool headroom restored",
-                      (unsigned)team_id);
+                      "(UCC_OK, id=%u)", (unsigned)team_id);
         }
     }
 }

@@ -89,9 +89,13 @@ static ucc_ep_map_t ep_map_full(int size)
     return m;
 }
 
+/* Requested ids of the teams below; the harness teams use small ones. A team
+   without a requested id (0 here) is not cached. */
+static const uint64_t kWorldId = 300;
+
 /* Full-membership world team (EP_MAP FULL over MPI_COMM_WORLD). */
 static ucc_team_h create_world_team(ucc_context_h ctx, int size,
-                                    uint64_t ext_id = 0)
+                                    uint64_t ext_id = kWorldId)
 {
     ucc_ep_map_t m = ep_map_full(size);
 
@@ -100,7 +104,8 @@ static ucc_team_h create_world_team(ucc_context_h ctx, int size,
 
 /* Subset team over @comm using an explicit team-idx -> ctx-rank array map. */
 static ucc_team_h create_array_team(ucc_context_h ctx, MPI_Comm comm,
-                                    ucc_rank_t *map, int nmembers)
+                                    ucc_rank_t *map, int nmembers,
+                                    uint64_t ext_id)
 {
     ucc_ep_map_t m;
 
@@ -109,7 +114,7 @@ static ucc_team_h create_array_team(ucc_context_h ctx, MPI_Comm comm,
     m.ep_num          = nmembers;
     m.array.map       = map;
     m.array.elem_size = sizeof(ucc_rank_t);
-    return ucc_test_create_team(ctx, comm, &m, 0, false);
+    return ucc_test_create_team(ctx, comm, &m, ext_id, false);
 }
 
 /* destroy_ucc_team - blocking ucc_team_destroy with a context progress pump.
@@ -225,7 +230,7 @@ static int64_t rank_sum(int world_size)
  * dup_coexist_derived: a parent world team and its live derived (MPI_Comm_dup
  * analogue) run interleaved collectives concurrently. Regression for the alias
  * hazard where two coexisting identical-membership teams share a team id.
- *   - ext_ids==false: implicit-id dup (the base regression).
+ *   - ext_ids==false: no requested ids, so neither team is cached or derived.
  *   - ext_ids==true : parent/derived carry DISTINCT external ids and must share
  *     one artifacts holder.
  * ========================================================================== */
@@ -303,7 +308,7 @@ static tc_verdict_t test_dup_coexist_derived(ucc_context_h ctx, int world_rank,
     const uint64_t parent_id  = ext_ids ? 100 : 0;
     const uint64_t derived_id = ext_ids ? 200 : 0;
     const char    *name       = ext_ids ? "dup_coexist_derived[ext_ids]"
-                                        : "dup_coexist_derived";
+                                        : "dup_coexist_no_ids";
     tc_verdict_t   v          = TC_PASS;
     ucc_team_h     parent, derived;
 
@@ -331,10 +336,18 @@ static tc_verdict_t test_dup_coexist_derived(ucc_context_h ctx, int world_rank,
     }
     /* Must actually take the derived path (a full-create regression would still
        pass the distinct-id check above). */
-    if (!((ucc_team_t *)derived)->is_derived) {
+    if (ext_ids && !((ucc_team_t *)derived)->is_derived) {
         tc_report_fail(name, world_rank,
                        "coexisting identical-membership team was not derived "
                        "(full-create regression)");
+        v = TC_FAIL;
+    }
+    if (!ext_ids &&
+        (((ucc_team_t *)derived)->is_derived ||
+         ((ucc_team_t *)parent)->cache_state != UCC_TEAM_CACHE_STATE_NONE ||
+         ((ucc_team_t *)derived)->cache_state != UCC_TEAM_CACHE_STATE_NONE)) {
+        tc_report_fail(name, world_rank,
+                       "a team without a requested id was cached or derived");
         v = TC_FAIL;
     }
     /* External-id variant: derived must share the parent's artifacts holder. */
@@ -541,7 +554,7 @@ static ucc_team_h create_cb_team(ucc_context_h ctx, int size,
     m.ep_num    = size;
     m.cb.cb     = poisonable_rank_cb;
     m.cb.cb_ctx = (void *)box;
-    return ucc_test_create_team(ctx, MPI_COMM_WORLD, &m, 0, false);
+    return ucc_test_create_team(ctx, MPI_COMM_WORLD, &m, 316, false);
 }
 
 static struct cb_ctx_box *alloc_cb_box(int world_size)
@@ -677,21 +690,21 @@ static tc_verdict_t test_overlap_agreement(ucc_context_h ctx, int world_rank,
        missed. Pre-agreement this deadlocks; the vote must reconcile to a fresh
        build on both. */
     if (commA != MPI_COMM_NULL) {
-        t = create_array_team(ctx, commA, ranksA, 2);
+        t = create_array_team(ctx, commA, ranksA, 2, 311);
         destroy_ucc_team(t, ctx);
     }
     if (commB != MPI_COMM_NULL) {
-        t = create_array_team(ctx, commB, ranksB, 2);
+        t = create_array_team(ctx, commB, ranksB, 2, 312);
         destroy_ucc_team(t, ctx);
     }
     if (commD != MPI_COMM_NULL) {
-        t = create_array_team(ctx, commD, ranksD, 3);
+        t = create_array_team(ctx, commD, ranksD, 3, 313);
         destroy_ucc_team(t, ctx);
     }
     if (commA != MPI_COMM_NULL) {
         hits_before    = cache->stats.hits;
         inserts_before = cache->stats.inserts;
-        t              = create_array_team(ctx, commA, ranksA, 2);
+        t              = create_array_team(ctx, commA, ranksA, 2, 311);
         /* Rank 0 must have hit and rank 1 missed, and both must have rebuilt */
         if ((cache->stats.hits - hits_before) != (0 == world_rank ? 1u : 0u)) {
             tc_report_fail(name, world_rank,
@@ -908,7 +921,7 @@ static tc_verdict_t test_derived_exact_rebuild(ucc_context_h ctx,
                    world_rank, &commAB);
     if (commAB != MPI_COMM_NULL) {
         ucc_rank_t ab[2] = {0, 1};
-        ucc_team_h t     = create_array_team(ctx, commAB, ab, 2);
+        ucc_team_h t     = create_array_team(ctx, commAB, ab, 2, 314);
 
         run_barrier_on_team(t, ctx);
         destroy_ucc_team(t, ctx);
@@ -984,7 +997,9 @@ static tc_verdict_t test_nonblocking_create_post(ucc_context_h ctx,
        completion */
     memset(&p, 0, sizeof(p));
     p.mask = UCC_TEAM_PARAM_FIELD_EP | UCC_TEAM_PARAM_FIELD_EP_RANGE |
-             UCC_TEAM_PARAM_FIELD_OOB | UCC_TEAM_PARAM_FIELD_EP_MAP;
+             UCC_TEAM_PARAM_FIELD_OOB | UCC_TEAM_PARAM_FIELD_EP_MAP |
+             UCC_TEAM_PARAM_FIELD_ID;
+    p.id            = 317;
     p.oob.allgather = oob_allgather;
     p.oob.req_test  = oob_allgather_test;
     p.oob.req_free  = oob_allgather_free;
@@ -996,6 +1011,11 @@ static tc_verdict_t test_nonblocking_create_post(ucc_context_h ctx,
     p.ep_map        = ep_map_full(world_size);
 
     UCC_CHECK(ucc_team_create_post(&ctx, 1, &p, &team));
+    if (cache_of(ctx)->agreement &&
+        ((ucc_team_t *)team)->state != UCC_TEAM_CACHE_AGREE) {
+        tc_report_fail(name, world_rank, "the create posted no vote");
+        v = TC_FAIL;
+    }
     if (world_rank != 0) {
         MPI_Send(&token, 1, MPI_INT, 0, kTag, MPI_COMM_WORLD);
     }
@@ -1044,7 +1064,7 @@ static tc_verdict_t test_singleton_team(ucc_context_h ctx, int world_rank,
         ucc_team_h t;
 
         self_map[0] = (ucc_rank_t)world_rank; /* team idx 0 -> my ctx rank */
-        t           = create_array_team(ctx, MPI_COMM_SELF, self_map, 1);
+        t           = create_array_team(ctx, MPI_COMM_SELF, self_map, 1, 315);
         run_barrier_on_team(t, ctx);
         destroy_ucc_team(t, ctx);
     }

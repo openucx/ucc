@@ -22,8 +22,6 @@
 #include "utils/ucc_debug.h"
 #include "ucc_progress_queue.h"
 
-/* Team ids kept free for in-flight creates when clamping the cache size */
-#define UCC_TEAM_CACHE_ID_HEADROOM 8U
 /* The TL that provides the context service team */
 #define UCC_CONTEXT_SERVICE_TL     "ucp"
 
@@ -61,8 +59,7 @@ static ucc_config_field_t ucc_context_config_table[] = {
 
     {"TEAM_CACHE_MAX_SIZE", "128",
      "Maximum number of teams the team cache of a context tracks, in use or\n"
-     "retained. Each of them holds a team id, so this is also clamped by\n"
-     "UCC_TEAM_IDS_POOL_SIZE.",
+     "retained.",
      ucc_offsetof(ucc_context_config_t, team_cache_max_size),
      UCC_CONFIG_TYPE_UINT},
 
@@ -947,22 +944,9 @@ exit_err:
 static ucc_status_t ucc_context_team_cache_init(
     ucc_context_t *ctx, const ucc_context_config_t *config)
 {
-    /* Every pool word holds 64 ids; id 0 is reserved */
-    uint64_t pool_ids  = (uint64_t)config->team_ids_pool_size * 64;
-    uint64_t reserved  = (uint64_t)UCC_TEAM_CACHE_ID_HEADROOM + 1;
-    uint32_t safe_max  = (pool_ids > reserved)
-                             ? (uint32_t)(pool_ids - reserved) : 0;
     uint32_t cache_max = config->team_cache_max_size;
     ucc_team_cache_eviction_policy_t eviction;
     ucc_status_t                     status;
-
-    /* Retained teams hold team ids, so bound the cache by the id pool */
-    if (cache_max > safe_max) {
-        ucc_info("team cache: UCC_TEAM_CACHE_MAX_SIZE=%u clamped to %u by "
-                 "UCC_TEAM_IDS_POOL_SIZE=%u", cache_max, safe_max,
-                 config->team_ids_pool_size);
-        cache_max = safe_max;
-    }
 
     eviction = (ucc_team_cache_eviction_policy_t)config->team_cache_eviction;
     if (!config->team_cache_agreement) {
