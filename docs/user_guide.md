@@ -263,8 +263,13 @@ all of them build a new team. This keeps reuse safe when teams overlap.
   `UCC_INTERNAL_OOB=0`, TL/UCP not enabled), the cache is switched off for the context. When
   creating it fails at run time, `ucc_context_create` fails.
 - The agreement of a create is keyed by its team id, so the agreements of
-  creates that are in flight at the same time do not mix. The cache does not
-  change what the CLs and TLs require of overlapping creates.
+  creates that are in flight at the same time do not mix.
+- The agreement completes only after every member has posted the create. A
+  caller that waits in `ucc_team_create_test` for one team before it posts
+  the next must therefore reach teams that share members in the same order on
+  every member, or the creates wait for each other. Open MPI does not keep
+  that order for overlapping `MPI_Comm_idup` calls, which can then hang with
+  the cache on.
 - If the agreement itself fails, `ucc_team_create_test` returns the error.
   The handle then belongs to the caller: pass it to `ucc_team_destroy` and do
   not test it again. The other members keep waiting for the failed rank, so
