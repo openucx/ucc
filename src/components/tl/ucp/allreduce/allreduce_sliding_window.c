@@ -116,7 +116,8 @@ ucc_tl_ucp_allreduce_sliding_window_start(ucc_coll_task_t *coll_task)
         pipe, rank, put_window_size);
 
     pipe->my_count = ucc_buffer_block_count(count_total, size, rank);
-    pipe->my_offset = ucc_buffer_block_offset(count_total * dt_size, size, rank);
+    pipe->my_offset = ucc_buffer_block_offset(count_total, size, rank) *
+                      dt_size;
 
     rdma_task->allreduce_sliding_window.reduce_task = NULL;
 
