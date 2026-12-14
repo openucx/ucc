@@ -470,8 +470,9 @@ static ucc_status_t ucc_team_agreement_create_post(
             cached           = NULL;
         } else if (action != UCC_TEAM_CACHE_ACTION_MISS) {
             key = cached->id;
+            /* Tells apart the generations of a team rebuilt on some members */
+            cookie = cached->cache_identity.instance_cookie;
             if (action == UCC_TEAM_CACHE_ACTION_RESEAT_DERIVED) {
-                cookie        = cached->cache_identity.instance_cookie;
                 parent_cookie = cached->cache_parent_instance_cookie;
                 reseat_new_id = id.ext_id;
             }
@@ -527,9 +528,11 @@ static ucc_status_t ucc_team_agreement_create_post(
 
     vote->local_action = action;
     handle->cache_vote = vote;
+    /* A candidate without a cookie proves no generation, so it votes a miss */
     ucc_team_cache_vote_fill(
         vote->in,
-        action != UCC_TEAM_CACHE_ACTION_MISS,
+        (action != UCC_TEAM_CACHE_ACTION_MISS) &&
+            ((action != UCC_TEAM_CACHE_ACTION_EXACT_REUSE) || (cookie != 0)),
         action,
         key,
         cookie,
@@ -1041,11 +1044,11 @@ ucc_status_t ucc_team_create_test_single(ucc_context_t *context,
         }
         /* The team is built from here on, under the cookie rank 0 proposed */
         new_cookie = ucc_team_cache_vote_new_cookie(vote->out);
-        if (new_cookie != 0 && new_cookie != ~(uint64_t)0) {
-            ucc_spin_lock(&cache->lock);
-            team->cache_identity.instance_cookie = new_cookie;
-            ucc_spin_unlock(&cache->lock);
-        }
+        /* No proposal clears it: a rebuilt team must not keep its old cookie */
+        ucc_spin_lock(&cache->lock);
+        team->cache_identity.instance_cookie =
+            (new_cookie == ~(uint64_t)0) ? 0 : new_cookie;
+        ucc_spin_unlock(&cache->lock);
         if (agreed == UCC_TEAM_CACHE_ACTION_DERIVED_FROM_LIVE &&
             local == UCC_TEAM_CACHE_ACTION_DERIVED_FROM_LIVE) {
             /* Unanimous derive: borrow the parent artifacts, build the rest */

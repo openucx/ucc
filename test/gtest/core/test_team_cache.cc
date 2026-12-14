@@ -3448,3 +3448,65 @@ UCC_TEST_F(test_team_cache_integration, knob_derived_off)
     EXPECT_EQ(p0, team_ptr(t1, 0));
     run_barrier(t1);
 }
+
+/* Re-create a dormant team whose members hold different instance cookies, or
+   with @zero_both none at all: the vote must be lost and the team rebuilt. */
+static void exact_reuse_cookie(bool zero_both)
+{
+    UccJob job(
+        3,
+        UccJob::UCC_JOB_CTX_GLOBAL,
+        {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y")});
+    ucc_context_t *ctx[2]     = {(ucc_context_t *)job.procs[0]->ctx_h,
+                                 (ucc_context_t *)job.procs[1]->ctx_h};
+    ucc_rank_t     members[2] = {0, 1};
+    ucc_team_h     first[2]   = {NULL, NULL};
+    ucc_team_h     again[2]   = {NULL, NULL};
+    uint64_t       old_cookie, stale_cookie, misses_before[2];
+    int            i;
+
+    ASSERT_NE(nullptr, ctx[0]->team_cache);
+    ASSERT_NO_FATAL_FAILURE(create_ext_team(ctx, members, 1, first));
+    old_cookie = first[0]->cache_identity.instance_cookie;
+    ASSERT_NE(0u, old_cookie);
+    stale_cookie = old_cookie + 1000; /* not the next one rank 0 draws */
+    ASSERT_EQ(old_cookie, first[1]->cache_identity.instance_cookie);
+    for (i = 0; i < 2; i++) {
+        ASSERT_EQ(UCC_OK, destroy_team_blocking(ctx[i], first[i]));
+        ASSERT_TRUE(is_dormant(ctx[i], first[i]));
+        misses_before[i] = ctx[i]->team_cache->stats.misses;
+    }
+    /* Member 1 holds another generation of the team, or none is stamped */
+    first[1]->cache_identity.instance_cookie = zero_both ? 0 : stale_cookie;
+    if (zero_both) {
+        first[0]->cache_identity.instance_cookie = 0;
+    }
+
+    ASSERT_NO_FATAL_FAILURE(create_ext_team(ctx, members, 1, again));
+    for (i = 0; i < 2; i++) {
+        /* A lost vote rebuilds the candidate in place under a new cookie */
+        EXPECT_EQ(first[i], again[i]);
+        EXPECT_EQ(UCC_TEAM_CACHE_STATE_LIVE, again[i]->cache_state);
+        EXPECT_NE(0u, again[i]->cache_identity.instance_cookie);
+        EXPECT_NE(old_cookie, again[i]->cache_identity.instance_cookie);
+        EXPECT_NE(stale_cookie, again[i]->cache_identity.instance_cookie);
+        EXPECT_EQ(misses_before[i], ctx[i]->team_cache->stats.misses);
+    }
+    EXPECT_EQ(again[0]->cache_identity.instance_cookie,
+              again[1]->cache_identity.instance_cookie);
+    for (i = 0; i < 2; i++) {
+        EXPECT_EQ(UCC_OK, destroy_team_blocking(ctx[i], again[i]));
+    }
+}
+
+/* Members holding different generations of a team do not agree on its reuse */
+UCC_TEST_F(test_team_cache_integration, exact_reuse_needs_same_cookie)
+{
+    exact_reuse_cookie(false);
+}
+
+/* A team with no instance cookie proves no generation, so it is rebuilt */
+UCC_TEST_F(test_team_cache_integration, exact_reuse_declines_zero_cookie)
+{
+    exact_reuse_cookie(true);
+}
