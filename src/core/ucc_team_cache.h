@@ -130,7 +130,6 @@ typedef struct ucc_team_cache {
     uint32_t                         size;
     ucc_team_cache_eviction_policy_t eviction;
     uint32_t                         disable_linear_check;
-    uint32_t                         dump_stats;
     uint32_t                         derived;
     uint32_t                         reseat; /* UCC_TEAM_CACHE_RESEAT, off */
     uint32_t                         agreement;
@@ -192,7 +191,7 @@ unsigned ucc_team_cache_progress_cb(void *arg);
 /* Move the eviction victim to the pending list and start its teardown */
 ucc_status_t ucc_team_cache_evict_one(ucc_team_cache_t *cache);
 
-/* Log hit/miss/eviction counters, for UCC_TEAM_CACHE_DUMP_STATS */
+/* Log the lookup, hit, miss, insert and eviction counters at debug level */
 void ucc_team_cache_dump_stats(ucc_team_cache_t *cache);
 
 #endif /* UCC_TEAM_CACHE_H_ */

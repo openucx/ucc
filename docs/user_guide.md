@@ -227,7 +227,6 @@ reused.
 | `UCC_TEAM_CACHE_RESEAT` | `n` | Experimental. Reuse a retained derived team for a create with the same membership but a different team id, by moving the team to the new id. Both teams need a team id given by the caller. Needs `UCC_TEAM_CACHE_DERIVED=y`, `UCC_TEAM_CACHE_AGREEMENT=y` and a team whose CLs and TLs can all change their id (TL/UCP today). |
 | `UCC_TEAM_CACHE_AGREEMENT` | `y` | Let the members of a create agree on reuse, see below. |
 | `UCC_TEAM_CACHE_DISABLE_LINEAR_CHECK` | `n` | Trust the 64 bit membership hash and skip the member by member compare. A hash collision would then reuse the wrong team. |
-| `UCC_TEAM_CACHE_DUMP_STATS` | `n` | Log lookups, hits, misses, inserts and evictions when the context is destroyed. |
 
 ### Requirements and limits
 
@@ -284,11 +283,10 @@ never evicts and never moves a team to a new id.
 ```bash
 export UCC_TEAM_CACHE_ENABLE=y
 export UCC_TEAM_CACHE_MAX_SIZE=256
-export UCC_TEAM_CACHE_DUMP_STATS=y
 ```
 
-With `UCC_TEAM_CACHE_DUMP_STATS=y` and `UCC_LOG_LEVEL=info` every context logs
-one line when it is destroyed:
+With `UCC_LOG_LEVEL=debug` every context logs its cache counters when it is
+destroyed:
 
 ```text
 team cache stats: lookups=1000 hits=950 (95.0%) misses=50 inserts=50 evictions=0

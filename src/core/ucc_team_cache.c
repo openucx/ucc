@@ -116,7 +116,7 @@ void ucc_team_cache_dump_stats(ucc_team_cache_t *cache)
         hit_rate = (cache->stats.hits * 100.0) / cache->stats.lookups;
     }
 
-    ucc_info(
+    ucc_debug(
         "team cache stats: lookups=%" PRIu64 " hits=%" PRIu64 " (%.1f%%) "
         "misses=%" PRIu64 " inserts=%" PRIu64 " evictions=%" PRIu64,
         cache->stats.lookups,

@@ -2508,43 +2508,6 @@ UCC_TEST_F(test_team_cache_integration, evict_across_distinct_teams)
         << "eviction must fire across " << kTeams << " distinct teams";
 }
 
-/* With UCC_TEAM_CACHE_DUMP_STATS=y the knob is wired onto the cache struct and
-   the destroy path dumps stats; the knob-off leg reads back zero. */
-UCC_TEST_F(test_team_cache_integration, dump_stats_integration_knob_on)
-{
-    UccJob job(
-        4,
-        UccJob::UCC_JOB_CTX_GLOBAL,
-        {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y"),
-         ucc_env_var_t("UCC_TEAM_CACHE_DUMP_STATS", "y")});
-
-    UccTeam_h t = id_team(job, 2, 2);
-    ASSERT_NE(nullptr, t);
-
-    ucc_context_t *ctx = ctx_ptr(t, 0);
-    ASSERT_NE(nullptr, ctx->team_cache);
-    EXPECT_NE(0u, ctx->team_cache->dump_stats);
-
-    run_barrier(t);
-    t.reset();
-
-    UccJob job_off(
-        4,
-        UccJob::UCC_JOB_CTX_GLOBAL,
-        {ucc_env_var_t("UCC_TEAM_CACHE_ENABLE", "y"),
-         ucc_env_var_t("UCC_TEAM_CACHE_DUMP_STATS", "n")});
-
-    UccTeam_h t_off = id_team(job_off, 2, 2);
-    ASSERT_NE(nullptr, t_off);
-
-    ucc_context_t *ctx_off = ctx_ptr(t_off, 0);
-    ASSERT_NE(nullptr, ctx_off->team_cache);
-    EXPECT_EQ(0u, ctx_off->team_cache->dump_stats);
-
-    run_barrier(t_off);
-    t_off.reset();
-}
-
 /* With DISABLE_LINEAR_CHECK=y the hash-trust path is used; for non-colliding
    membership it produces the same dormant reuse as the safe path. */
 UCC_TEST_F(test_team_cache_integration, disable_linear_check_accepted)

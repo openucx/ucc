@@ -78,12 +78,6 @@ static ucc_config_field_t ucc_context_config_table[] = {
      ucc_offsetof(ucc_context_config_t, team_cache_disable_linear_check),
      UCC_CONFIG_TYPE_BOOL},
 
-    {"TEAM_CACHE_DUMP_STATS", "n",
-     "Log team cache statistics (lookups, hits, misses, inserts, evictions)\n"
-     "when the context is destroyed.",
-     ucc_offsetof(ucc_context_config_t, team_cache_dump_stats),
-     UCC_CONFIG_TYPE_BOOL},
-
     {"TEAM_CACHE_DERIVED", "y",
      "Reuse the shared artifacts of a still live cached team when a create\n"
      "duplicates its membership, as MPI_Comm_dup does. The derived team gets\n"
@@ -966,7 +960,6 @@ static ucc_status_t ucc_context_team_cache_init(
         ucc_error("failed to init team cache: %s", ucc_status_string(status));
         return status;
     }
-    ctx->team_cache->dump_stats = config->team_cache_dump_stats;
     ctx->team_cache->derived    = config->team_cache_derived;
     ctx->team_cache->reseat     = config->team_cache_reseat &&
                                   config->team_cache_agreement;
@@ -1416,9 +1409,7 @@ ucc_status_t ucc_context_destroy(ucc_context_t *context)
 
     /* Retained teams hold CL/TL refs, so drain before those are destroyed */
     if (context->team_cache) {
-        if (context->team_cache->dump_stats) {
-            ucc_team_cache_dump_stats(context->team_cache);
-        }
+        ucc_team_cache_dump_stats(context->team_cache);
         ucc_context_progress_deregister(
             context, ucc_team_cache_progress_cb, context->team_cache);
         ucc_team_cache_drain(context);
