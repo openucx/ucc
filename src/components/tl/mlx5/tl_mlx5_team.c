@@ -300,6 +300,7 @@ initial_sync_post:
     return UCC_INPROGRESS;
 }
 
+//NOLINTNEXTLINE tl_team is not used
 ucc_status_t ucc_tl_mlx5_team_get_attr(const ucc_base_team_t *tl_team,
                                        ucc_base_team_attr_t  *attr)
 {

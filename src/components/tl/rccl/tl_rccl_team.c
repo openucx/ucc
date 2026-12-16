@@ -192,6 +192,7 @@ free_task:
     return status;
 }
 
+//NOLINTNEXTLINE tl_team is not used
 ucc_status_t ucc_tl_rccl_team_get_attr(const ucc_base_team_t *tl_team,
                                        ucc_base_team_attr_t  *attr)
 {
