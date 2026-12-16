@@ -104,11 +104,11 @@ int ucc_team_can_derive_from(const ucc_team_t *parent)
 }
 
 /* What every CL team of @team lets the cache do; none if one cannot tell */
-ucc_base_team_cache_cap_t ucc_team_cache_caps(ucc_team_t *team)
+uint32_t ucc_team_cache_caps(ucc_team_t *team)
 {
-    ucc_base_team_cache_cap_t caps = UCC_TEAM_CACHE_CAP_DORMANT;
-    ucc_base_team_attr_t      attr;
-    int                       i;
+    uint32_t             caps = UCC_TEAM_CACHE_CAP_DORMANT;
+    ucc_base_team_attr_t attr;
+    int                  i;
 
     for (i = 0; i < team->n_cl_teams; i++) {
         if (!team->cl_teams[i]) {

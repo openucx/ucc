@@ -107,8 +107,9 @@ enum {
 /* Polls: returns UCC_INPROGRESS until every component has been destroyed */
 ucc_status_t ucc_team_destroy_single(ucc_team_h team, unsigned flags);
 
-/* What every CL team of @team lets the cache do */
-ucc_base_team_cache_cap_t ucc_team_cache_caps(ucc_team_t *team);
+/* What every CL team of @team lets the cache do, as
+   ucc_base_team_cache_cap_t flags */
+uint32_t ucc_team_cache_caps(ucc_team_t *team);
 
 /* Returns addressing information for "rank" in a team.
    If ucc context was created with OOB then addr storage is located on context.

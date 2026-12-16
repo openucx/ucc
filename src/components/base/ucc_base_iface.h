@@ -178,7 +178,7 @@ typedef enum {
 } ucc_base_team_cache_cap_t;
 
 typedef struct ucc_base_team_attr {
-    ucc_base_team_cache_cap_t cache_caps; /* what the team cache may do */
+    uint32_t cache_caps; /* bitmask of ucc_base_team_cache_cap_t flags */
 } ucc_base_team_attr_t;
 
 typedef struct ucc_base_team_iface {

@@ -322,16 +322,16 @@ ucc_status_t ucc_topo_prepare_shared(ucc_topo_t *topo)
     ucc_sbgp_t     *sbgps;
     ucc_rank_t     *node_leaders;
     ucc_status_t    status;
-    ucc_sbgp_type_t type;
     int             n_sbgps;
+    int             i;
 
     if (!topo) {
         return UCC_OK;
     }
 
     /* Each sbgp records a terminal status, so a failure is never retried */
-    for (type = 0; type < UCC_SBGP_LAST; type++) {
-        ucc_topo_get_sbgp(topo, type);
+    for (i = 0; i < UCC_SBGP_LAST; i++) {
+        ucc_topo_get_sbgp(topo, (ucc_sbgp_type_t)i);
     }
 
     /* The all_* arrays stay NULL and retryable on failure, so report it */

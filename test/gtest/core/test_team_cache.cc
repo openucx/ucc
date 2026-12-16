@@ -1616,7 +1616,7 @@ UCC_TEST_F(test_team_cache_integration, persistent_handle_blocks_dormant_admissi
 static ucc_status_t tl_team_refuses_cache(const ucc_base_team_t *team,
                                           ucc_base_team_attr_t  *attr)
 {
-    attr->cache_caps = (ucc_base_team_cache_cap_t)0;
+    attr->cache_caps = 0;
     return UCC_OK;
 }
 
