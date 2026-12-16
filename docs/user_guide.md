@@ -248,8 +248,9 @@ reused.
 - A team that is destroyed while persistent collective requests
   (`UCC_COLL_ARGS_FLAG_PERSISTENT`) are still initialized on it is destroyed
   and not retained. Finalize those requests before destroying the team.
-- A TL can refuse to have a team retained. TL/NCCL does so after a collective
-  failed on its communicator.
+- A team is retained only if all of its CL and TL teams allow it. TL/RCCL and
+  CL/DOCA_UROM teams are never retained. A TL/NCCL team is not retained after
+  a collective failed on its communicator.
 - With `UCC_THREAD_MULTIPLE`, a team may be destroyed while another thread
   creates one. Two team creates on one context must not overlap between
   threads.

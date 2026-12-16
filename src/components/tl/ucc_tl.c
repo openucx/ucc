@@ -309,20 +309,25 @@ UCC_CLASS_CLEANUP_FUNC(ucc_tl_team_t)
 
 UCC_CLASS_DEFINE(ucc_tl_team_t, void);
 
-unsigned ucc_tl_teams_cache_caps(ucc_tl_team_t **teams, unsigned n_teams)
+ucc_status_t ucc_tl_teams_get_attr(ucc_tl_team_t *const *teams,
+                                   unsigned              n_teams,
+                                   ucc_base_team_attr_t *attr)
 {
-    unsigned        caps = UCC_TEAM_CACHE_CAP_DORMANT;
-    ucc_tl_iface_t *iface;
-    unsigned        i;
+    ucc_base_team_attr_t tl_attr;
+    ucc_status_t         status;
+    unsigned             i;
 
+    attr->cache_caps = UCC_TEAM_CACHE_CAP_DORMANT;
     for (i = 0; i < n_teams; i++) {
         if (!teams[i]) {
             continue;
         }
-        iface = UCC_TL_TEAM_IFACE(teams[i]);
-        if (iface->team.cache_caps) {
-            caps &= iface->team.cache_caps(&teams[i]->super);
+        status = UCC_TL_TEAM_IFACE(teams[i])->team.get_attr(&teams[i]->super,
+                                                            &tl_attr);
+        if (UCC_OK != status) {
+            return status;
         }
+        attr->cache_caps &= tl_attr.cache_caps;
     }
-    return caps;
+    return UCC_OK;
 }

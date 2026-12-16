@@ -346,17 +346,25 @@ ucc_status_t ucc_cl_hier_team_create_test(ucc_base_team_t *cl_team)
     return status;
 }
 
-unsigned ucc_cl_hier_team_cache_caps(ucc_base_team_t *cl_team)
+ucc_status_t ucc_cl_hier_team_get_attr(const ucc_base_team_t *cl_team,
+                                       ucc_base_team_attr_t  *attr)
 {
-    ucc_cl_hier_team_t *team = ucc_derived_of(cl_team, ucc_cl_hier_team_t);
-    unsigned            caps = UCC_TEAM_CACHE_CAP_DORMANT;
-    int                 i;
+    const ucc_cl_hier_team_t *team =
+        ucc_derived_of(cl_team, ucc_cl_hier_team_t);
+    ucc_base_team_attr_t      sbgp_attr;
+    ucc_status_t              status;
+    int                       i;
 
+    attr->cache_caps = UCC_TEAM_CACHE_CAP_DORMANT;
     for (i = 0; i < UCC_HIER_SBGP_LAST; i++) {
-        caps &= ucc_tl_teams_cache_caps(team->sbgps[i].tl_teams,
-                                        team->sbgps[i].n_tls);
+        status = ucc_tl_teams_get_attr(team->sbgps[i].tl_teams,
+                                       team->sbgps[i].n_tls, &sbgp_attr);
+        if (UCC_OK != status) {
+            return status;
+        }
+        attr->cache_caps &= sbgp_attr.cache_caps;
     }
-    return caps;
+    return UCC_OK;
 }
 
 ucc_status_t ucc_cl_hier_team_get_scores(ucc_base_team_t   *cl_team,

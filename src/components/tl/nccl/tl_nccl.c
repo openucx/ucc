@@ -87,20 +87,13 @@ ucc_status_t ucc_tl_nccl_coll_init(ucc_base_coll_args_t *coll_args,
 ucc_status_t ucc_tl_nccl_team_get_scores(ucc_base_team_t   *tl_team,
                                          ucc_coll_score_t **score_p);
 
+ucc_status_t ucc_tl_nccl_team_get_attr(const ucc_base_team_t *tl_team,
+                                       ucc_base_team_attr_t  *attr);
+
 UCC_TL_IFACE_DECLARE(nccl, NCCL);
-
-/* A communicator that failed in use would be handed back by a later create.
-   One that could not be set up only falls back to another TL, so it stays. */
-static unsigned ucc_tl_nccl_team_cache_caps(ucc_base_team_t *tl_team)
-{
-    ucc_tl_nccl_team_t *team = ucc_derived_of(tl_team, ucc_tl_nccl_team_t);
-
-    return team->comm_failed ? 0 : UCC_TEAM_CACHE_CAP_DORMANT;
-}
 
 __attribute__((constructor)) static void tl_nccl_iface_init(void)
 {
-    ucc_tl_nccl.super.team.cache_caps = ucc_tl_nccl_team_cache_caps;
     ucc_tl_nccl.super.alg_info[ucc_ilog2(UCC_COLL_TYPE_ALLGATHERV)] =
         ucc_tl_nccl_allgatherv_algs;
 }

@@ -1613,9 +1613,11 @@ UCC_TEST_F(test_team_cache_integration, persistent_handle_blocks_dormant_admissi
         << "team with persistent_coll_count > 0 must not enter dormant cache";
 }
 
-static unsigned tl_team_refuses_cache(ucc_base_team_t *team)
+static ucc_status_t tl_team_refuses_cache(const ucc_base_team_t *team,
+                                          ucc_base_team_attr_t  *attr)
 {
-    return 0;
+    attr->cache_caps = (ucc_base_team_cache_cap_t)0;
+    return UCC_OK;
 }
 
 /* A TL team that does not let the cache keep it: the team is torn down */
@@ -1636,16 +1638,18 @@ UCC_TEST_F(test_team_cache_integration, tl_refusal_blocks_dormancy)
     ucc_tl_team_t    *tl     = ucc_derived_of(tp[0]->cl_teams[0],
                                               ucc_cl_basic_team_t)->tl_teams[0];
     ucc_tl_iface_t   *tl_iface = UCC_TL_TEAM_IFACE(tl);
+    ucc_status_t (*real_get_attr)(const ucc_base_team_t *,
+                                  ucc_base_team_attr_t *);
 
     ASSERT_NE(nullptr, cache);
     EXPECT_EQ(UCC_TEAM_CACHE_STATE_LIVE, tp[0]->cache_state);
     EXPECT_NE(0, ucc_team_cache_caps(tp[0]) & UCC_TEAM_CACHE_CAP_DORMANT);
     run_barrier(t1);
-    ASSERT_EQ(nullptr, tl_iface->team.cache_caps);
-    tl_iface->team.cache_caps = tl_team_refuses_cache;
+    real_get_attr           = tl_iface->team.get_attr;
+    tl_iface->team.get_attr = tl_team_refuses_cache;
     EXPECT_EQ(0, ucc_team_cache_caps(tp[0]) & UCC_TEAM_CACHE_CAP_DORMANT);
     t1.reset();
-    tl_iface->team.cache_caps = NULL;
+    tl_iface->team.get_attr = real_get_attr;
 
     EXPECT_FALSE(is_dormant(ctx[0], tp[0]));
     EXPECT_FALSE(is_dormant(ctx[1], tp[1]));

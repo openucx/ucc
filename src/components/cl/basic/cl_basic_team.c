@@ -168,11 +168,13 @@ ucc_status_t ucc_cl_basic_team_create_test(ucc_base_team_t *cl_team)
     return status;
 }
 
-unsigned ucc_cl_basic_team_cache_caps(ucc_base_team_t *cl_team)
+ucc_status_t ucc_cl_basic_team_get_attr(const ucc_base_team_t *cl_team,
+                                        ucc_base_team_attr_t  *attr)
 {
-    ucc_cl_basic_team_t *team = ucc_derived_of(cl_team, ucc_cl_basic_team_t);
+    const ucc_cl_basic_team_t *team =
+        ucc_derived_of(cl_team, ucc_cl_basic_team_t);
 
-    return ucc_tl_teams_cache_caps(team->tl_teams, team->n_tl_teams);
+    return ucc_tl_teams_get_attr(team->tl_teams, team->n_tl_teams, attr);
 }
 
 ucc_status_t ucc_cl_basic_team_get_scores(ucc_base_team_t   *cl_team,

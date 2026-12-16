@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * Copyright (c) Facebook, Inc. and its affiliates. 2021.
  *
  * See file LICENSE for terms.
@@ -217,11 +217,11 @@ ucc_status_t ucc_tl_nccl_coll_finalize(ucc_coll_task_t *coll_task)
     ucc_tl_nccl_team_t *team   = TASK_TEAM(task);
     ucc_status_t        status = UCC_OK;
 
-    if (ucc_unlikely(task->super.super.status != UCC_OK)) {
+    if (ucc_unlikely(task->super.super.status < 0)) {
+        team->comm_state = TL_NCCL_COMM_STATE_FAILED;
+    } else if (ucc_unlikely(task->super.super.status != UCC_OK) &&
+               (team->comm_state != TL_NCCL_COMM_STATE_FAILED)) {
         team->comm_state = TL_NCCL_COMM_STATE_ERROR;
-        if (task->super.super.status < 0) {
-            team->comm_failed = 1;
-        }
     }
     tl_debug(UCC_TASK_LIB(task), "finalizing coll task %p", task);
     ucc_tl_nccl_free_task(task);

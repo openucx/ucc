@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * Copyright (c) Facebook, Inc. and its affiliates. 2021.
  *
  * See file LICENSE for terms.
@@ -52,6 +52,7 @@ enum {
     TL_NCCL_COMM_STATE_INIT_COMM,
     TL_NCCL_COMM_STATE_DESTROY_COMM,
     TL_NCCL_COMM_STATE_READY,
+    TL_NCCL_COMM_STATE_FAILED, /* a posted collective failed */
 };
 
 typedef struct ucc_tl_nccl_iface {
@@ -96,7 +97,6 @@ UCC_CLASS_DECLARE(ucc_tl_nccl_context_t, const ucc_base_context_params_t *,
 typedef struct ucc_tl_nccl_team {
     ucc_tl_team_t        super;
     int                  comm_state;
-    int                  comm_failed; /* a posted collective failed */
     ncclUniqueId        *unique_id;
     void                *oob_req;
     ncclComm_t           nccl_comm;

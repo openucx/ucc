@@ -103,21 +103,22 @@ int ucc_team_can_derive_from(const ucc_team_t *parent)
     return 1;
 }
 
-/* What every CL team of @team lets the cache do */
-unsigned ucc_team_cache_caps(ucc_team_t *team)
+/* What every CL team of @team lets the cache do; none if one cannot tell */
+ucc_base_team_cache_cap_t ucc_team_cache_caps(ucc_team_t *team)
 {
-    unsigned               caps = UCC_TEAM_CACHE_CAP_DORMANT;
-    ucc_base_team_iface_t *cl_iface;
-    int                    i;
+    ucc_base_team_cache_cap_t caps = UCC_TEAM_CACHE_CAP_DORMANT;
+    ucc_base_team_attr_t      attr;
+    int                       i;
 
     for (i = 0; i < team->n_cl_teams; i++) {
         if (!team->cl_teams[i]) {
             continue;
         }
-        cl_iface = &UCC_CL_TEAM_IFACE(team->cl_teams[i])->team;
-        if (cl_iface->cache_caps) {
-            caps &= cl_iface->cache_caps(&team->cl_teams[i]->super);
+        if (UCC_OK != UCC_CL_TEAM_IFACE(team->cl_teams[i])
+                          ->team.get_attr(&team->cl_teams[i]->super, &attr)) {
+            return 0;
         }
+        caps &= attr.cache_caps;
     }
     return caps;
 }
