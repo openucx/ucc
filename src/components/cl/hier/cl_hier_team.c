@@ -194,31 +194,6 @@ UCC_CLASS_CLEANUP_FUNC(ucc_cl_hier_team_t)
 UCC_CLASS_DEFINE_DELETE_FUNC(ucc_cl_hier_team_t, ucc_base_team_t);
 UCC_CLASS_DEFINE(ucc_cl_hier_team_t, ucc_cl_team_t);
 
-unsigned ucc_cl_hier_team_cache_caps(ucc_base_team_t *cl_team)
-{
-    ucc_cl_hier_team_t *team = ucc_derived_of(cl_team, ucc_cl_hier_team_t);
-    unsigned            caps = UCC_TEAM_CACHE_CAP_DORMANT |
-                               UCC_TEAM_CACHE_CAP_RESEAT;
-    int                 i;
-
-    for (i = 0; i < UCC_HIER_SBGP_LAST; i++) {
-        caps &= ucc_tl_teams_cache_caps(team->sbgps[i].tl_teams,
-                                        team->sbgps[i].n_tls);
-    }
-    return caps;
-}
-
-void ucc_cl_hier_team_update_id(ucc_base_team_t *cl_team, uint16_t id)
-{
-    ucc_cl_hier_team_t *team = ucc_derived_of(cl_team, ucc_cl_hier_team_t);
-    int                 i;
-
-    for (i = 0; i < UCC_HIER_SBGP_LAST; i++) {
-        ucc_tl_teams_update_id(team->sbgps[i].tl_teams, team->sbgps[i].n_tls,
-                               id);
-    }
-}
-
 ucc_status_t ucc_cl_hier_team_destroy(ucc_base_team_t *cl_team)
 {
     ucc_cl_hier_team_t    *team   = ucc_derived_of(cl_team, ucc_cl_hier_team_t);
@@ -369,6 +344,19 @@ ucc_status_t ucc_cl_hier_team_create_test(ucc_base_team_t *cl_team)
     }
 
     return status;
+}
+
+unsigned ucc_cl_hier_team_cache_caps(ucc_base_team_t *cl_team)
+{
+    ucc_cl_hier_team_t *team = ucc_derived_of(cl_team, ucc_cl_hier_team_t);
+    unsigned            caps = UCC_TEAM_CACHE_CAP_DORMANT;
+    int                 i;
+
+    for (i = 0; i < UCC_HIER_SBGP_LAST; i++) {
+        caps &= ucc_tl_teams_cache_caps(team->sbgps[i].tl_teams,
+                                        team->sbgps[i].n_tls);
+    }
+    return caps;
 }
 
 ucc_status_t ucc_cl_hier_team_get_scores(ucc_base_team_t   *cl_team,

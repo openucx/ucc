@@ -737,8 +737,7 @@ int main(int argc, char *argv[])
 
        The harness teams are destroyed first. They are live, cacheable and of
        world membership, which would otherwise divert the suite's creates onto
-       the derived-from-live path and occupy the cache entries that the eviction
-       tests reason about. */
+       the derived-from-live path. */
     if (!test->teams.empty() && cache_skips >= 0) {
         cache_ctx = test->teams[0].ctx;
         test->destroy_teams();

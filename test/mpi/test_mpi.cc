@@ -329,7 +329,6 @@ ucc_team_h UccTestMpi::create_recreated_team(ucc_test_mpi_team_t t,
     }
     team = ucc_test_create_team(ctx, comm, &map, ext_id, false);
     if (cached) {
-        /* A lost vote also books the hit, but then rebuilds and re-inserts */
         if (cache->stats.hits != hits + 1 || cache->stats.inserts != inserts ||
             team->cache_state != UCC_TEAM_CACHE_STATE_LIVE) {
             std::cerr << "*** UCC TEST FAIL: team " << team_str(t)

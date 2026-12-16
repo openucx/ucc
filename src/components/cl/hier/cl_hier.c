@@ -13,9 +13,6 @@
 ucc_status_t ucc_cl_hier_get_lib_attr(const ucc_base_lib_t *lib,
                                       ucc_base_lib_attr_t  *base_attr);
 
-unsigned ucc_cl_hier_team_cache_caps(ucc_base_team_t *cl_team);
-void     ucc_cl_hier_team_update_id(ucc_base_team_t *cl_team, uint16_t id);
-
 ucc_status_t ucc_cl_hier_get_lib_properties(ucc_base_lib_properties_t *prop);
 
 ucc_status_t ucc_cl_hier_get_context_attr(const ucc_base_context_t *context,
@@ -117,6 +114,8 @@ ucc_status_t ucc_cl_hier_team_destroy(ucc_base_team_t *cl_team);
 
 ucc_status_t ucc_cl_hier_team_get_scores(ucc_base_team_t   *cl_team,
                                          ucc_coll_score_t **score);
+
+unsigned ucc_cl_hier_team_cache_caps(ucc_base_team_t *cl_team);
 UCC_CL_IFACE_DECLARE(hier, HIER);
 
 __attribute__((constructor)) static void cl_hier_iface_init(void)
@@ -134,5 +133,4 @@ __attribute__((constructor)) static void cl_hier_iface_init(void)
     ucc_cl_hier.super.alg_info[ucc_ilog2(UCC_COLL_TYPE_ALLGATHER)] =
         ucc_cl_hier_allgather_algs;
     ucc_cl_hier.super.team.cache_caps = ucc_cl_hier_team_cache_caps;
-    ucc_cl_hier.super.team.update_id  = ucc_cl_hier_team_update_id;
 }

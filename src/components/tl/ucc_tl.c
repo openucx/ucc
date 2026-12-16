@@ -311,8 +311,7 @@ UCC_CLASS_DEFINE(ucc_tl_team_t, void);
 
 unsigned ucc_tl_teams_cache_caps(ucc_tl_team_t **teams, unsigned n_teams)
 {
-    unsigned        caps = UCC_TEAM_CACHE_CAP_DORMANT |
-                           UCC_TEAM_CACHE_CAP_RESEAT;
+    unsigned        caps = UCC_TEAM_CACHE_CAP_DORMANT;
     ucc_tl_iface_t *iface;
     unsigned        i;
 
@@ -321,26 +320,9 @@ unsigned ucc_tl_teams_cache_caps(ucc_tl_team_t **teams, unsigned n_teams)
             continue;
         }
         iface = UCC_TL_TEAM_IFACE(teams[i]);
-        if (iface->team.cache_caps &&
-            !(iface->team.cache_caps(&teams[i]->super) &
-              UCC_TEAM_CACHE_CAP_DORMANT)) {
-            caps &= ~UCC_TEAM_CACHE_CAP_DORMANT;
-        }
-        if (!iface->scoll.update_id) {
-            caps &= ~UCC_TEAM_CACHE_CAP_RESEAT;
+        if (iface->team.cache_caps) {
+            caps &= iface->team.cache_caps(&teams[i]->super);
         }
     }
     return caps;
-}
-
-void ucc_tl_teams_update_id(ucc_tl_team_t **teams, unsigned n_teams,
-                            uint16_t id)
-{
-    unsigned i;
-
-    for (i = 0; i < n_teams; i++) {
-        if (teams[i]) {
-            UCC_TL_TEAM_IFACE(teams[i])->scoll.update_id(&teams[i]->super, id);
-        }
-    }
 }

@@ -201,14 +201,13 @@ for MT in "" "-T"; do
     mpirun $(mpi_params $PPN) $ucx_tls_no_cuda_ipc $clhier_args $EXE $MT $TG --mtypes host,cuda -c bcast
     echo "INFO: UCC MPI unit tests (CL/HIER+2step bcast) ... DONE"
 
-    # Team cache tests. MAX_SIZE=2 makes the ranks evict differently, which
-    # the agreement vote has to reconcile. Skips: the RESEAT and NCCL tests.
+    # Team cache tests. Skips: the NCCL test.
     echo "INFO: UCC team cache tests ..."
     cache_args=" -x UCC_CLS=basic -x UCC_CL_BASIC_TLS=ucp,self "
-    cache_args+=" -x UCC_TEAM_CACHE_ENABLE=y -x UCC_TEAM_CACHE_MAX_SIZE=2 "
+    cache_args+=" -x UCC_TEAM_CACHE_ENABLE=y "
     # shellcheck disable=SC2046,SC2086  # MPI argument fragments intentionally word-split.
     mpirun --timeout 900 $(mpi_params $PPN) $ucx_tls_no_cuda_ipc $cache_args \
-        $EXE $MT -R -c barrier -t world,half,odd_even --team_cache_tests 2
+        $EXE $MT -R -c barrier -t world,half,odd_even --team_cache_tests 1
     echo "INFO: UCC team cache tests ... DONE"
 done
 

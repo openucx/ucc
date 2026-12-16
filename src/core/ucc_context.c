@@ -23,7 +23,6 @@
 #include "ucc_progress_queue.h"
 
 /* The TL that provides the context service team */
-#define UCC_CONTEXT_SERVICE_TL     "ucp"
 
 static uint32_t ucc_context_seq_num = 0;
 static ucc_config_field_t ucc_context_config_table[] = {
@@ -53,23 +52,16 @@ static ucc_config_field_t ucc_context_config_table[] = {
 
     {"TEAM_CACHE_ENABLE", "n",
      "Retain destroyed teams so that a later create with identical membership\n"
-     "can reuse the already built team. Experimental.",
+     "can reuse the already built team. Every member of a team must create\n"
+     "and destroy it alike. Experimental.",
      ucc_offsetof(ucc_context_config_t, team_cache_enable),
      UCC_CONFIG_TYPE_BOOL},
 
     {"TEAM_CACHE_MAX_SIZE", "128",
      "Maximum number of teams the team cache of a context tracks, in use or\n"
-     "retained.",
+     "retained. A team created while the cache is full is not cached.",
      ucc_offsetof(ucc_context_config_t, team_cache_max_size),
      UCC_CONFIG_TYPE_UINT},
-
-    {"TEAM_CACHE_EVICTION", "fifo",
-     "Eviction policy once the team cache is full. Only retained teams are\n"
-     "evictable. none - never evict, the new team stays uncached.\n"
-     "fifo - evict the oldest retained team. lfu - evict the retained team\n"
-     "that ran the fewest collectives.",
-     ucc_offsetof(ucc_context_config_t, team_cache_eviction),
-     UCC_CONFIG_TYPE_ENUM(ucc_team_cache_eviction_names)},
 
     {"TEAM_CACHE_DISABLE_LINEAR_CHECK", "n",
      "Trust the 64 bit identity hash alone on lookup and skip the exact\n"
@@ -85,24 +77,6 @@ static ucc_config_field_t ucc_context_config_table[] = {
      "off, such a create is an independent full build. Requires\n"
      "UCC_TEAM_CACHE_ENABLE.",
      ucc_offsetof(ucc_context_config_t, team_cache_derived),
-     UCC_CONFIG_TYPE_BOOL},
-
-    {"TEAM_CACHE_RESEAT", "n",
-     "Re-adopt a retained derived team of identical membership but a\n"
-     "different external id, that is a drifted MPI context id, by re-seating\n"
-     "its id and tag domain instead of rebuilding it. Experimental. Requires\n"
-     "UCC_TEAM_CACHE_DERIVED and UCC_TEAM_CACHE_AGREEMENT.",
-     ucc_offsetof(ucc_context_config_t, team_cache_reseat),
-     UCC_CONFIG_TYPE_BOOL},
-
-    {"TEAM_CACHE_AGREEMENT", "y",
-     "Agree on the reuse decision across the members of every cacheable team\n"
-     "create, which makes reuse safe for overlapping subcommunicators at the\n"
-     "cost of one small allreduce per create. Disable only when every rank\n"
-     "creates and frees the same teams in the same order: without the\n"
-     "agreement nothing is evicted or re-seated. Requires\n"
-     "UCC_TEAM_CACHE_ENABLE.",
-     ucc_offsetof(ucc_context_config_t, team_cache_agreement),
      UCC_CONFIG_TYPE_BOOL},
 
     {"INTERNAL_OOB", "1",
@@ -486,10 +460,6 @@ static ucc_status_t ucc_create_tl_contexts(ucc_context_t *ctx,
             /* UCC_ERR_LAST means component was disabled via TUNE param:
                don't print warning. */
             if (UCC_ERR_LAST != status) {
-                if (0 == strcmp(tl_lib->iface->super.name,
-                                UCC_CONTEXT_SERVICE_TL)) {
-                    ctx->service_tl_failed = 1;
-                }
                 if (ucc_tl_is_required(lib, tl_lib->iface, 1)) {
                     ucc_error("failed to create tl context for %s",
                               tl_lib->iface->super.name);
@@ -865,12 +835,11 @@ static ucc_status_t ucc_context_create_service_team(
         return UCC_ERR_NOT_SUPPORTED;
     }
 
-    status = ucc_tl_context_get(ctx, UCC_CONTEXT_SERVICE_TL, &ctx->service_ctx);
+    status = ucc_tl_context_get(ctx, "ucp", &ctx->service_ctx);
     if (status != UCC_OK) {
         ucc_debug(
             "service team cannot be created, TL UCP context is not available");
-        /* Absent by configuration is uniform across ranks, a failure is not */
-        return ctx->service_tl_failed ? status : UCC_ERR_NOT_SUPPORTED;
+        return UCC_ERR_NOT_SUPPORTED;
     }
 
     memset(&t_params.map, 0, sizeof(ucc_ep_map_t));
@@ -934,36 +903,22 @@ exit_err:
     return status;
 }
 
-/* Create the team cache of @ctx; its cookie seed is set with ctx->id */
+/* Create the team cache of @ctx */
 static ucc_status_t ucc_context_team_cache_init(
     ucc_context_t *ctx, const ucc_context_config_t *config)
 {
-    uint32_t cache_max = config->team_cache_max_size;
-    ucc_team_cache_eviction_policy_t eviction;
-    ucc_status_t                     status;
+    uint32_t     cache_max = config->team_cache_max_size;
+    ucc_status_t status;
 
-    eviction = (ucc_team_cache_eviction_policy_t)config->team_cache_eviction;
-    if (!config->team_cache_agreement) {
-        /* Ranks evict and re-seat at different times, only a vote aligns */
-        if (config->team_cache_reseat) {
-            ucc_warn("team cache: UCC_TEAM_CACHE_RESEAT=y is ignored with "
-                     "UCC_TEAM_CACHE_AGREEMENT=n");
-        }
-        ucc_debug("team cache: no eviction with UCC_TEAM_CACHE_AGREEMENT=n");
-        eviction = UCC_TEAM_CACHE_EVICTION_NONE;
-    }
-    status = ucc_team_cache_init(&ctx->team_cache, cache_max, eviction,
+    status = ucc_team_cache_init(&ctx->team_cache, cache_max,
                                  config->team_cache_disable_linear_check);
     if (UCC_OK != status) {
-        /* Fatal, not degraded: a cache-less rank would skip the vote its
-           peers wait on, so only configuration may decide caching */
+        /* Fatal, not degraded: only configuration may decide caching, so
+           that every rank decides alike */
         ucc_error("failed to init team cache: %s", ucc_status_string(status));
         return status;
     }
-    ctx->team_cache->derived    = config->team_cache_derived;
-    ctx->team_cache->reseat     = config->team_cache_reseat &&
-                                  config->team_cache_agreement;
-    ctx->team_cache->agreement  = config->team_cache_agreement;
+    ctx->team_cache->derived = config->team_cache_derived;
     ucc_debug("team cache enabled (max_size=%u)", cache_max);
     return UCC_OK;
 }
@@ -1190,10 +1145,7 @@ ucc_status_t ucc_context_create_proc_info(
         ucc_error("failed to init progress queue for context %p", ctx);
         goto error_ctx_create;
     }
-    if (ctx->team_cache != NULL) {
-        /* Instance cookies carry the context seq_num in their high half */
-        ctx->team_cache->cache_gen = (uint64_t)ctx->id.seq_num << 32;
-    }
+
     if (params->mask & UCC_CONTEXT_PARAM_FIELD_OOB &&
         params->oob.n_oob_eps > 1) {
         do {
@@ -1242,40 +1194,9 @@ ucc_status_t ucc_context_create_proc_info(
                     "UCC_INTERNAL_OOB was force requested but "
                     "service team cannot be created");
                 goto error_ctx_create;
-            } else if (status != UCC_ERR_NOT_SUPPORTED &&
-                       ctx->team_cache != NULL && ctx->team_cache->agreement) {
-                /* A rank that lost it alone would skip the vote */
-                ucc_error("team cache: no context service team for the "
-                          "agreement vote: %s", ucc_status_string(status));
-                goto error_ctx_create;
             } else {
                 ucc_debug("context service team cannot be created");
             }
-        }
-    }
-
-    /* No service team by configuration (a runtime failure is fatal above):
-       the vote cannot run, so drop the cache, identically on every rank */
-    if (ctx->team_cache != NULL && ctx->team_cache->agreement &&
-        ctx->service_team == NULL) {
-        if ((params->mask & UCC_CONTEXT_PARAM_FIELD_OOB) &&
-            params->oob.n_oob_eps > 1 && ctx->rank == 0) {
-            ucc_warn("team cache disabled: the agreement vote needs a "
-                     "context service team");
-        } else {
-            ucc_debug("team cache disabled: no context service team");
-        }
-        ucc_team_cache_destroy(ctx->team_cache);
-        ctx->team_cache = NULL;
-    }
-    if (ctx->team_cache != NULL) {
-        /* Registered only once the cache is final for this context */
-        status = ucc_context_progress_register(
-            ctx, ucc_team_cache_progress_cb, ctx->team_cache);
-        if (UCC_OK != status) {
-            ucc_error("failed to register team cache progress: %s",
-                      ucc_status_string(status));
-            goto error_ctx_create;
         }
     }
 
@@ -1366,10 +1287,6 @@ error_ctx:
     ctx->topo = NULL;
     ucc_free(ctx->addr_storage.storage);
     ctx->addr_storage.storage = NULL;
-    if (ctx->team_cache != NULL) {
-        ucc_context_progress_deregister(
-            ctx, ucc_team_cache_progress_cb, ctx->team_cache);
-    }
     ucc_team_cache_destroy(ctx->team_cache); /* NULL-safe */
     ucc_spinlock_destroy(&ctx->ids.lock);
     ucc_free(ctx);
@@ -1410,8 +1327,6 @@ ucc_status_t ucc_context_destroy(ucc_context_t *context)
     /* Retained teams hold CL/TL refs, so drain before those are destroyed */
     if (context->team_cache) {
         ucc_team_cache_dump_stats(context->team_cache);
-        ucc_context_progress_deregister(
-            context, ucc_team_cache_progress_cb, context->team_cache);
         ucc_team_cache_drain(context);
         ucc_team_cache_destroy(context->team_cache);
         context->team_cache = NULL;

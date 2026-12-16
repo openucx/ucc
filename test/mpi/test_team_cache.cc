@@ -5,15 +5,13 @@
 
 /*
  * Multi-rank team-cache correctness tests. These cover behaviors that need real
- * multi-rank OOB collectives: dormant-reuse hit counting, freed-callback safety,
- * cross-rank agreement, and singleton teams. Single-process behavior is covered
- * by the gtest suite.
+ * multi-rank OOB collectives: dormant-reuse hit counting, freed-callback safety
+ * and singleton teams. Single-process behavior is covered by the gtest suite.
  *
  * Teams are created and destroyed directly so the recreate cycle is controlled
  * per test. The suite therefore runs only after the harness teams have been
  * destroyed, on a context with no unrelated live teams: a live world team would
- * otherwise divert a create onto the derived-from-live path and occupy cache
- * entries that the eviction tests reason about.
+ * otherwise divert a create onto the derived-from-live path.
  *
  * Each test returns a verdict that run_team_cache_tests reduces across ranks and
  * tallies, so a skipped suite is reported as skipped rather than being
@@ -159,8 +157,7 @@ static void drain_cache(ucc_context_h ctx)
     MPI_Barrier(MPI_COMM_WORLD);
 }
 
-/* Non-zero if a team was built and inserted since @inserts was read. A lost
-   vote books its lookup hit and rebuilds the same handle, so only this tells. */
+/* Non-zero if a team was built and inserted since @inserts was read */
 static int rebuilt_since(ucc_team_cache_t *cache, uint64_t inserts)
 {
     return cache->stats.inserts != inserts;
@@ -312,7 +309,7 @@ static tc_verdict_t test_dup_coexist_derived(ucc_context_h ctx, int world_rank,
     tc_verdict_t   v          = TC_PASS;
     ucc_team_h     parent, derived;
 
-    if (!cache_of(ctx)->derived) {
+    if (ext_ids && !cache_of(ctx)->derived) {
         return tc_skip(name, world_rank, "UCC_TEAM_CACHE_DERIVED not enabled");
     }
 
@@ -431,27 +428,19 @@ static tc_verdict_t test_dormant_reuse_stats(ucc_context_h ctx, int world_rank,
 /* ==========================================================================
  * derived_reuse: with a live parent kept throughout, create/destroy a derived
  * team of identical membership kReuseIters times. From iter 1 the dormant
- * derived is re-adopted (cache HIT).
- *   - drift==false: the derived's external id is stable, so an exact-identity
- *     lookup re-adopts it.
- *   - drift==true : the derived's external id drifts every iteration, so only a
- *     membership-match re-adopt (reseat) can hit; requires
- *     UCC_TEAM_CACHE_RESEAT and UCC_TEAM_CACHE_DERIVED, else it skips.
+ * derived is re-adopted (cache HIT): its external id is stable, so the exact
+ * identity lookup finds it. Requires UCC_TEAM_CACHE_DERIVED, else it skips.
  * ========================================================================== */
 static tc_verdict_t test_derived_reuse(ucc_context_h ctx, int world_rank,
-                                       int world_size, bool drift)
+                                       int world_size)
 {
-    const char       *name  = drift ? "derived_reuse[drift]" : "derived_reuse";
+    const char       *name  = "derived_reuse";
     ucc_team_cache_t *cache = cache_of(ctx);
     tc_verdict_t      v     = TC_PASS;
-    bool              first_reseat_ok = true;
     ucc_team_h        parent;
 
     if (!cache->derived) {
         return tc_skip(name, world_rank, "UCC_TEAM_CACHE_DERIVED not enabled");
-    }
-    if (drift && !cache->reseat) {
-        return tc_skip(name, world_rank, "UCC_TEAM_CACHE_RESEAT not enabled");
     }
 
     drain_cache(ctx);
@@ -462,16 +451,10 @@ static tc_verdict_t test_derived_reuse(ucc_context_h ctx, int world_rank,
     run_barrier_on_team(parent, ctx);
 
     for (int i = 0; i < kReuseIters; i++) {
-        /* With a TL that cannot re-seat, a drifted id rebuilds: nothing to check */
-        bool     reseat_na      = drift && (i > 0) && !first_reseat_ok;
         uint64_t hits_before    = cache->stats.hits;
         uint64_t inserts_before = cache->stats.inserts;
-        /* Derived: same membership as the parent. Under drift the ext_id
-           changes every iteration (100, 101, ...) so the exact-identity lookup
-           misses and only a reseat re-adopt can hit; otherwise ext_id=2 is
-           stable. */
-        uint64_t   derived_id = drift ? (uint64_t)(100 + i) : 2;
-        ucc_team_h derived    = create_world_team(ctx, world_size, derived_id);
+        /* Derived: same membership as the parent, stable ext_id=2 */
+        ucc_team_h derived    = create_world_team(ctx, world_size, 2);
         int64_t    sbuf       = (int64_t)(100 + i);
         int64_t    exp        = sbuf * (int64_t)world_size;
         int64_t    rbuf       = run_allreduce_int64(derived, ctx, sbuf,
@@ -484,17 +467,14 @@ static tc_verdict_t test_derived_reuse(ucc_context_h ctx, int world_rank,
             v = TC_FAIL;
         }
         /* From iter 1 onwards: expect a cache hit re-adopting the dormant
-           derived (via reseat under drift). */
-        if (i == 0) {
-            first_reseat_ok = (derived->reseat_ok != 0);
-        }
-        if (i > 0 && !reseat_na && cache->stats.hits <= hits_before) {
+           derived */
+        if (i > 0 && cache->stats.hits <= hits_before) {
             std::cerr << "*** UCC TEST FAIL: " << name << " rank " << world_rank
                       << " iter " << i
                       << ": no cache hit for the derived re-adopt\n";
             v = TC_FAIL;
         }
-        if (i > 0 && !reseat_na && rebuilt_since(cache, inserts_before)) {
+        if (i > 0 && rebuilt_since(cache, inserts_before)) {
             std::cerr << "*** UCC TEST FAIL: " << name << " rank " << world_rank
                       << " iter " << i
                       << ": the derived team was rebuilt, not re-adopted\n";
@@ -644,326 +624,9 @@ static tc_verdict_t test_ep_map_cb_freed_after_cache(ucc_context_h ctx,
 }
 
 /* ==========================================================================
- * overlap_agreement: overlapping subcommunicator scopes plus a small cache force
- * DIVERGENT per-rank eviction, which previously deadlocked (one rank re-adopts a
- * dormant team while a peer that evicted it enters a fresh collective build and
- * waits forever). The cross-rank agreement must reconcile the split hit/miss to
- * a consistent fresh build.
- *
- * Requires UCC_TEAM_CACHE_MAX_SIZE<=2 and >=3 ranks. Without the small cache no
- * eviction happens, so the test would construct no divergence at all and still
- * print PASS; the max_size guard below makes that configuration an explicit
- * skip instead.
- * ========================================================================== */
-static tc_verdict_t test_overlap_agreement(ucc_context_h ctx, int world_rank,
-                                           int world_size)
-{
-    const char       *name      = "overlap_agreement";
-    ucc_team_cache_t *cache     = cache_of(ctx);
-    ucc_rank_t        ranksA[2] = {0, 1};
-    ucc_rank_t        ranksB[2] = {1, 2};
-    ucc_rank_t        ranksD[3] = {0, 1, 2};
-    MPI_Comm          commA, commB, commD;
-    tc_verdict_t      v         = TC_PASS;
-    uint64_t          hits_before, inserts_before;
-    ucc_team_h        t;
-
-    if (world_size < 3 || cache->max_size > 2 || !cache->agreement) {
-        return tc_skip(name, world_rank,
-                       "needs >=3 ranks, MAX_SIZE<=2 and the agreement");
-    }
-
-    drain_cache(ctx);
-
-    /* Overlapping member sets: A{0,1}, B{1,2}, D{0,1,2}. */
-    MPI_Comm_split(MPI_COMM_WORLD, (world_rank <= 1) ? 0 : MPI_UNDEFINED,
-                   world_rank, &commA);
-    MPI_Comm_split(MPI_COMM_WORLD,
-                   (world_rank >= 1 && world_rank <= 2) ? 0 : MPI_UNDEFINED,
-                   world_rank, &commB);
-    MPI_Comm_split(MPI_COMM_WORLD, (world_rank <= 2) ? 0 : MPI_UNDEFINED,
-                   world_rank, &commD);
-
-    /* 1) A dormant on {0,1}; 2) B dormant on {1,2} (rank 1's cache is now full
-       at MAX_SIZE=2); 3) D on {0,1,2} evicts the oldest dormant (A) on rank 1
-       but not on rank 0 -> divergence; 4) re-create A: rank 0 re-adopts, rank 1
-       missed. Pre-agreement this deadlocks; the vote must reconcile to a fresh
-       build on both. */
-    if (commA != MPI_COMM_NULL) {
-        t = create_array_team(ctx, commA, ranksA, 2, 311);
-        destroy_ucc_team(t, ctx);
-    }
-    if (commB != MPI_COMM_NULL) {
-        t = create_array_team(ctx, commB, ranksB, 2, 312);
-        destroy_ucc_team(t, ctx);
-    }
-    if (commD != MPI_COMM_NULL) {
-        t = create_array_team(ctx, commD, ranksD, 3, 313);
-        destroy_ucc_team(t, ctx);
-    }
-    if (commA != MPI_COMM_NULL) {
-        hits_before    = cache->stats.hits;
-        inserts_before = cache->stats.inserts;
-        t              = create_array_team(ctx, commA, ranksA, 2, 311);
-        /* Rank 0 must have hit and rank 1 missed, and both must have rebuilt */
-        if ((cache->stats.hits - hits_before) != (0 == world_rank ? 1u : 0u)) {
-            tc_report_fail(name, world_rank,
-                           "no divergent hit/miss was constructed");
-            v = TC_FAIL;
-        }
-        if (!rebuilt_since(cache, inserts_before)) {
-            tc_report_fail(name, world_rank,
-                           "a split vote did not end in a fresh build");
-            v = TC_FAIL;
-        }
-        run_barrier_on_team(t, ctx); /* must complete, not deadlock */
-        destroy_ucc_team(t, ctx);
-        MPI_Comm_free(&commA);
-    }
-    if (commB != MPI_COMM_NULL) {
-        MPI_Comm_free(&commB);
-    }
-    if (commD != MPI_COMM_NULL) {
-        MPI_Comm_free(&commD);
-    }
-    MPI_Barrier(MPI_COMM_WORLD);
-
-    if (v == TC_PASS && 0 == world_rank) {
-        std::cout << "PASS " << name << "\n";
-    }
-    return v;
-}
-
-/* Post (do not complete) a create over @comm with an array map and an id */
-static ucc_team_h post_array_team(ucc_context_h ctx, MPI_Comm comm,
-                                  ucc_rank_t *map, int nmembers,
-                                  uint64_t ext_id)
-{
-    ucc_team_params_t p;
-    ucc_team_h        team;
-    int               rank;
-
-    MPI_Comm_rank(comm, &rank);
-    memset(&p, 0, sizeof(p));
-    p.mask = UCC_TEAM_PARAM_FIELD_EP | UCC_TEAM_PARAM_FIELD_EP_RANGE |
-             UCC_TEAM_PARAM_FIELD_OOB | UCC_TEAM_PARAM_FIELD_EP_MAP |
-             UCC_TEAM_PARAM_FIELD_ID;
-    p.oob.allgather          = oob_allgather;
-    p.oob.req_test           = oob_allgather_test;
-    p.oob.req_free           = oob_allgather_free;
-    p.oob.coll_info          = (void *)(uintptr_t)comm;
-    p.oob.n_oob_eps          = nmembers;
-    p.oob.oob_ep             = rank;
-    p.ep                     = rank;
-    p.ep_range               = UCC_COLLECTIVE_EP_RANGE_CONTIG;
-    p.ep_map.type            = UCC_EP_MAP_ARRAY;
-    p.ep_map.ep_num          = nmembers;
-    p.ep_map.array.map       = map;
-    p.ep_map.array.elem_size = sizeof(ucc_rank_t);
-    p.id                     = ext_id;
-    UCC_CHECK(ucc_team_create_post(&ctx, 1, &p, &team));
-    return team;
-}
-
-/* ==========================================================================
- * crossed_post_order: two creates that share ranks 0 and 1 are in flight at
- * once and are posted in opposite order on those two ranks. X{0,1,2} is
- * dormant on every member, Y{0,1} was never built, so the two votes carry
- * different actions: every member must re-adopt X and build Y.
- * ========================================================================== */
-static tc_verdict_t test_crossed_post_order(ucc_context_h ctx, int world_rank,
-                                            int world_size)
-{
-    const char       *name      = "crossed_post_order";
-    const double      kWatchdog = 60.0;
-    ucc_team_cache_t *cache     = cache_of(ctx);
-    ucc_rank_t        ranksX[3] = {0, 1, 2};
-    ucc_rank_t        ranksY[2] = {0, 1};
-    const uint64_t    idX       = 0x7101;
-    const uint64_t    idY       = 0x7102;
-    ucc_team_h        tx        = NULL;
-    ucc_team_h        ty        = NULL;
-    tc_verdict_t      v         = TC_PASS;
-    MPI_Comm          commX, commY;
-    uint64_t          inserts_before, hits_before, built, hits;
-    ucc_status_t      sx, sy;
-    double            t_start;
-    int               flag;
-
-    if (world_size < 3 || cache->max_size < 2) {
-        return tc_skip(name, world_rank, "needs >=3 ranks and MAX_SIZE>=2");
-    }
-
-    drain_cache(ctx);
-
-    MPI_Comm_split(MPI_COMM_WORLD, (world_rank <= 2) ? 0 : MPI_UNDEFINED,
-                   world_rank, &commX);
-    MPI_Comm_split(MPI_COMM_WORLD, (world_rank <= 1) ? 0 : MPI_UNDEFINED,
-                   world_rank, &commY);
-
-    if (commX != MPI_COMM_NULL) {
-        tx = post_array_team(ctx, commX, ranksX, 3, idX);
-        while (UCC_INPROGRESS == (sx = ucc_team_create_test(tx))) {
-            ucc_context_progress(ctx);
-            MPI_Iprobe(MPI_ANY_SOURCE, MPI_ANY_TAG, commX, &flag,
-                       MPI_STATUS_IGNORE);
-        }
-        UCC_CHECK(sx);
-        run_barrier_on_team(tx, ctx);
-        destroy_ucc_team(tx, ctx); /* X goes dormant */
-    }
-    MPI_Barrier(MPI_COMM_WORLD);
-
-    if (commX != MPI_COMM_NULL) {
-        inserts_before = cache->stats.inserts;
-        hits_before    = cache->stats.hits;
-        sy             = UCC_OK;
-        if (0 == world_rank) {
-            tx = post_array_team(ctx, commX, ranksX, 3, idX);
-            ty = post_array_team(ctx, commY, ranksY, 2, idY);
-        } else if (1 == world_rank) {
-            ty = post_array_team(ctx, commY, ranksY, 2, idY);
-            tx = post_array_team(ctx, commX, ranksX, 3, idX);
-        } else {
-            tx = post_array_team(ctx, commX, ranksX, 3, idX);
-        }
-        t_start = MPI_Wtime();
-        do {
-            sx = ucc_team_create_test(tx);
-            if (commY != MPI_COMM_NULL) {
-                sy = ucc_team_create_test(ty);
-            }
-            ucc_context_progress(ctx);
-            MPI_Iprobe(MPI_ANY_SOURCE, MPI_ANY_TAG, commX, &flag,
-                       MPI_STATUS_IGNORE);
-            if (MPI_Wtime() - t_start > kWatchdog) {
-                std::cerr << "*** UCC TEST FAIL: " << name << " rank "
-                          << world_rank << ": creates did not complete (X "
-                          << ucc_status_string(sx) << ", Y "
-                          << ucc_status_string(sy) << ")\n";
-                MPI_Abort(MPI_COMM_WORLD, -1);
-            }
-        } while (sx == UCC_INPROGRESS || sy == UCC_INPROGRESS);
-        if (sx < 0 || sy < 0) {
-            std::cerr << "*** UCC TEST FAIL: " << name << " rank " << world_rank
-                      << ": create failed (X " << ucc_status_string(sx)
-                      << ", Y " << ucc_status_string(sy) << ")\n";
-            MPI_Abort(MPI_COMM_WORLD, -1);
-        }
-        /* X re-adopted (one hit, nothing built); Y built on its two members */
-        built = cache->stats.inserts - inserts_before;
-        hits  = cache->stats.hits - hits_before;
-        if (built != (commY != MPI_COMM_NULL ? 1u : 0u) || hits != 1u) {
-            /* The members disagree on X, so its next collective would hang */
-            std::cerr << "*** UCC TEST FAIL: " << name << " rank " << world_rank
-                      << ": built " << built << " hits " << hits << "\n";
-            MPI_Abort(MPI_COMM_WORLD, -1);
-        }
-        run_barrier_on_team(tx, ctx);
-        if (commY != MPI_COMM_NULL) {
-            run_barrier_on_team(ty, ctx);
-            destroy_ucc_team(ty, ctx);
-            MPI_Comm_free(&commY);
-        }
-        destroy_ucc_team(tx, ctx);
-        MPI_Comm_free(&commX);
-    }
-    MPI_Barrier(MPI_COMM_WORLD);
-
-    if (v == TC_PASS && 0 == world_rank) {
-        std::cout << "PASS " << name << "\n";
-    }
-    return v;
-}
-
-/* ==========================================================================
- * derived_exact_rebuild: a dormant DERIVED team that loses the cross-rank vote
- * must be rebuilt as a full team, not left half-derived. A live parent world
- * team (ext_id 1) plus a dormant derived world team (ext_id 2) fill the cache on
- * every rank. A subcomm team created only on ranks {0,1} evicts the dormant
- * derived there (FIFO), while ranks >=2 keep it. Re-creating the ext_id-2 world
- * team then splits the vote (ranks >=2 EXACT_REUSE the derived candidate, ranks
- * {0,1} miss -> DERIVED_FROM_LIVE), forcing a global MISS and the in-place
- * rebuild on ranks >=2. Without the de-derive fix those ranks skip ADDR_EXCHANGE
- * and desync/crash; with it, the allreduce below completes and is_derived is 0.
- * ========================================================================== */
-static tc_verdict_t test_derived_exact_rebuild(ucc_context_h ctx,
-                                               int world_rank, int world_size)
-{
-    const char       *name  = "derived_exact_rebuild";
-    ucc_team_cache_t *cache = cache_of(ctx);
-    tc_verdict_t      v     = TC_PASS;
-    ucc_team_h        parent, derived, rebuilt;
-    MPI_Comm          commAB;
-    int64_t           got, exp;
-
-    if (!cache->derived || world_size < 3 || cache->max_size > 2 ||
-        !cache->agreement) {
-        return tc_skip(name, world_rank, "needs derived caching, >=3 ranks, "
-                                         "MAX_SIZE<=2 and the agreement");
-    }
-
-    drain_cache(ctx);
-
-    /* Live parent (ext_id 1) + dormant derived (ext_id 2): 2 entries, which is
-       MAX_SIZE. */
-    parent = create_world_team(ctx, world_size, /*ext_id=*/1);
-    run_barrier_on_team(parent, ctx);
-    derived = create_world_team(ctx, world_size, /*ext_id=*/2);
-    run_barrier_on_team(derived, ctx);
-    MPI_Barrier(MPI_COMM_WORLD);
-    destroy_ucc_team(derived, ctx); /* -> dormant derived */
-    MPI_Barrier(MPI_COMM_WORLD);
-
-    /* Ranks {0,1} only: a subcomm team evicts the dormant derived (cache full);
-       ranks >=2 never create it and keep the dormant derived. */
-    MPI_Comm_split(MPI_COMM_WORLD, (world_rank <= 1) ? 0 : MPI_UNDEFINED,
-                   world_rank, &commAB);
-    if (commAB != MPI_COMM_NULL) {
-        ucc_rank_t ab[2] = {0, 1};
-        ucc_team_h t     = create_array_team(ctx, commAB, ab, 2, 314);
-
-        run_barrier_on_team(t, ctx);
-        destroy_ucc_team(t, ctx);
-        MPI_Comm_free(&commAB);
-    }
-    MPI_Barrier(MPI_COMM_WORLD);
-
-    /* Re-create the ext_id-2 world team: split vote -> global MISS -> rebuild.
-       The allreduce exercises the ctx_map/topo the rebuild must have
-       populated. */
-    rebuilt = create_world_team(ctx, world_size, /*ext_id=*/2);
-    got     = run_allreduce_int64(rebuilt, ctx, (int64_t)world_rank,
-                                  "allreduce on rebuilt team");
-    exp     = rank_sum(world_size);
-    if (got != exp) {
-        std::cerr << "*** UCC TEST FAIL: " << name << " rank " << world_rank
-                  << ": allreduce got " << got << " (exp " << exp << ")\n";
-        v = TC_FAIL;
-    }
-    if (((ucc_team_t *)rebuilt)->is_derived != 0) {
-        std::cerr << "*** UCC TEST FAIL: " << name << " rank " << world_rank
-                  << ": rebuilt team still marked derived (is_derived="
-                  << ((ucc_team_t *)rebuilt)->is_derived << ")\n";
-        v = TC_FAIL;
-    }
-
-    MPI_Barrier(MPI_COMM_WORLD);
-    destroy_ucc_team(rebuilt, ctx);
-    run_barrier_on_team(parent, ctx); /* parent still functional */
-    destroy_ucc_team(parent, ctx);
-    ucc_team_cache_drain((ucc_context_t *)ctx);
-
-    if (v == TC_PASS && 0 == world_rank) {
-        std::cout << "PASS " << name << "\n";
-    }
-    return v;
-}
-
-/* ==========================================================================
- * nonblocking_create_post: ucc_team_create_post must post the vote and return
- * even if one rank is late entering it. Rank 0 enters only after every other
- * rank reported that its create_post returned.
+ * nonblocking_create_post: ucc_team_create_post must return even if one rank
+ * is late entering it. Rank 0 enters only after every other rank reported that
+ * its create_post returned. Guards against a post that waits for a peer.
  * ========================================================================== */
 static tc_verdict_t test_nonblocking_create_post(ucc_context_h ctx,
                                                  int world_rank, int world_size)
@@ -981,7 +644,7 @@ static tc_verdict_t test_nonblocking_create_post(ucc_context_h ctx,
         return tc_skip(name, world_rank, "needs >=2 ranks");
     }
 
-    /* Drain so this is a clean fresh create (the vote is posted regardless). */
+    /* Drain so this is a clean fresh create */
     drain_cache(ctx);
 
     if (world_rank == 0) {
@@ -1011,11 +674,6 @@ static tc_verdict_t test_nonblocking_create_post(ucc_context_h ctx,
     p.ep_map        = ep_map_full(world_size);
 
     UCC_CHECK(ucc_team_create_post(&ctx, 1, &p, &team));
-    if (cache_of(ctx)->agreement &&
-        ((ucc_team_t *)team)->state != UCC_TEAM_CACHE_AGREE) {
-        tc_report_fail(name, world_rank, "the create posted no vote");
-        v = TC_FAIL;
-    }
     if (world_rank != 0) {
         MPI_Send(&token, 1, MPI_INT, 0, kTag, MPI_COMM_WORLD);
     }
@@ -1041,10 +699,9 @@ static tc_verdict_t test_nonblocking_create_post(ucc_context_h ctx,
 }
 
 /* ==========================================================================
- * singleton_team: a size-1 cacheable team creates + reuses correctly with no
- * network vote (self-membership; the size>1 gate is not taken). Each rank builds
- * its own {self} team independently over MPI_COMM_SELF, so the recreates must
- * still be served from the local cache.
+ * singleton_team: a size-1 cacheable team creates + reuses correctly. Each rank
+ * builds its own {self} team independently over MPI_COMM_SELF, so the recreates
+ * must still be served from the local cache.
  * ========================================================================== */
 static tc_verdict_t test_singleton_team(ucc_context_h ctx, int world_rank,
                                         int world_size)
@@ -1323,8 +980,7 @@ static tc_verdict_t test_nccl_dormant_reuse(ucc_context_h ctx, int world_rank,
     destroy_ucc_team(first_team, ctx); /* ncclComm_t stays alive, DORMANT */
     MPI_Barrier(MPI_COMM_WORLD);
 
-    /* Must be a DORMANT hit. Hits are booked before the vote and a rebuild
-       keeps the handle, so the insert count is the proof */
+    /* Must be a DORMANT hit, with no new insert */
     hits_before    = cache->stats.hits;
     inserts_before = cache->stats.inserts;
     team           = create_world_team(ctx, world_size);
@@ -1398,7 +1054,7 @@ ucc_test_suite_result_t run_team_cache_tests(ucc_context_h ctx, int world_rank,
     /* Must match the number of tc_tally calls below: used to report every test
        as skipped when caching is off, so a disabled run is never mistaken for a
        clean one. */
-    const int               kNumTests = 13;
+    const int               kNumTests = 9;
     ucc_test_suite_result_t r         = {0, 0, 0};
 
     if (0 == world_rank) {
@@ -1424,12 +1080,8 @@ ucc_test_suite_result_t run_team_cache_tests(ucc_context_h ctx, int world_rank,
     tc_tally(&r, test_dup_coexist_derived(ctx, world_rank, world_size, false));
     tc_tally(&r, test_dup_coexist_derived(ctx, world_rank, world_size, true));
     tc_tally(&r, test_dormant_reuse_stats(ctx, world_rank, world_size));
-    tc_tally(&r, test_derived_reuse(ctx, world_rank, world_size, false));
-    tc_tally(&r, test_derived_reuse(ctx, world_rank, world_size, true));
+    tc_tally(&r, test_derived_reuse(ctx, world_rank, world_size));
     tc_tally(&r, test_ep_map_cb_freed_after_cache(ctx, world_rank, world_size));
-    tc_tally(&r, test_overlap_agreement(ctx, world_rank, world_size));
-    tc_tally(&r, test_crossed_post_order(ctx, world_rank, world_size));
-    tc_tally(&r, test_derived_exact_rebuild(ctx, world_rank, world_size));
     tc_tally(&r, test_nonblocking_create_post(ctx, world_rank, world_size));
     tc_tally(&r, test_singleton_team(ctx, world_rank, world_size));
     tc_tally(&r, test_persistent_handle_safety(ctx, world_rank, world_size));

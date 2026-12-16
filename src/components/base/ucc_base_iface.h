@@ -173,6 +173,10 @@ typedef struct ucc_base_team {
 typedef ucc_status_t (*ucc_get_coll_scores_fn_t)(ucc_base_team_t *team,
                                                  ucc_coll_score_t **score);
 
+typedef enum {
+    UCC_TEAM_CACHE_CAP_DORMANT = UCC_BIT(0) /* may be kept after destroy */
+} ucc_base_team_cache_cap_t;
+
 typedef struct ucc_base_team_iface {
     ucc_status_t (*create_post)(ucc_base_context_t *context,
                                 const ucc_base_team_params_t *params,
@@ -183,14 +187,7 @@ typedef struct ucc_base_team_iface {
     /* Optional: what the team cache may do with this team, as
        ucc_base_team_cache_cap_t bits; NULL means UCC_TEAM_CACHE_CAP_DORMANT */
     unsigned (*cache_caps)(ucc_base_team_t *team);
-    /* Optional: moves the team to @id; called only with CAP_RESEAT reported */
-    void (*update_id)(ucc_base_team_t *team, uint16_t id);
 } ucc_base_team_iface_t;
-
-typedef enum {
-    UCC_TEAM_CACHE_CAP_DORMANT = UCC_BIT(0), /* may be kept after destroy */
-    UCC_TEAM_CACHE_CAP_RESEAT  = UCC_BIT(1)  /* may be moved to another id */
-} ucc_base_team_cache_cap_t;
 
 enum {
     UCC_BASE_CARGS_MAX_FRAG_COUNT = UCC_BIT(0),

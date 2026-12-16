@@ -88,7 +88,6 @@ typedef struct ucc_context {
     ucc_context_topo_t      *topo;
     uint64_t                 cl_flags;
     ucc_tl_team_t           *service_team;
-    int                      service_tl_failed; /* TL/UCP ctx create failed */
     int32_t                  throttle_progress;
     ucc_team_cache_t        *team_cache;
 } ucc_context_t;
@@ -102,11 +101,8 @@ typedef struct ucc_context_config {
     uint32_t                  team_ids_pool_size;
     uint32_t                  team_cache_enable;
     uint32_t                  team_cache_max_size;
-    uint32_t                  team_cache_eviction;
     uint32_t                  team_cache_disable_linear_check;
     uint32_t                  team_cache_derived;
-    uint32_t                  team_cache_reseat;
-    uint32_t                  team_cache_agreement;
     uint32_t                  estimated_num_eps;
     uint32_t                  estimated_num_ppn;
     uint32_t                  lock_free_progress_q;

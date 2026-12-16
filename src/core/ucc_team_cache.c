@@ -7,7 +7,6 @@
 #include "ucc_team_cache.h"
 #include "ucc_team.h"
 #include "ucc_context.h"
-#include "ucc_service_coll.h"
 #include "utils/ucc_malloc.h"
 #include "utils/ucc_log.h"
 #include "utils/ucc_math.h"
@@ -29,16 +28,8 @@ typedef khash_t(ucc_team_cache_map) ucc_team_cache_map_t;
                      : ucc_container_of(                                       \
                            (_it)->bucket_link.next, ucc_team_t, bucket_link))
 
-/* Order must match ucc_team_cache_eviction_policy_t */
-const char *ucc_team_cache_eviction_names[] = {
-    [UCC_TEAM_CACHE_EVICTION_NONE] = "none",
-    [UCC_TEAM_CACHE_EVICTION_FIFO] = "fifo",
-    [UCC_TEAM_CACHE_EVICTION_LFU]  = "lfu",
-    NULL};
-
-ucc_status_t ucc_team_cache_init(
-    ucc_team_cache_t **cache, uint32_t max_size,
-    ucc_team_cache_eviction_policy_t eviction, uint32_t disable_linear_check)
+ucc_status_t ucc_team_cache_init(ucc_team_cache_t **cache, uint32_t max_size,
+                                 uint32_t disable_linear_check)
 {
     ucc_team_cache_t *c;
 
@@ -56,21 +47,13 @@ ucc_status_t ucc_team_cache_init(
 
     ucc_list_head_init(&c->live);
     ucc_list_head_init(&c->dormant);
-    ucc_list_head_init(&c->reserved);
-    ucc_list_head_init(&c->pending_destroy);
     ucc_spinlock_init(&c->lock, 0);
 
     c->max_size             = max_size;
-    c->eviction             = eviction;
     c->disable_linear_check = disable_linear_check;
 
-    ucc_debug(
-        "team cache created: %p, max_size=%u, eviction=%s, "
-        "disable_linear_check=%u",
-        (void *)c,
-        max_size,
-        ucc_team_cache_eviction_names[eviction],
-        disable_linear_check);
+    ucc_debug("team cache created: %p, max_size=%u, disable_linear_check=%u",
+              (void *)c, max_size, disable_linear_check);
     *cache = c;
     return UCC_OK;
 
@@ -89,14 +72,6 @@ void ucc_team_cache_destroy(ucc_team_cache_t *cache)
         ucc_debug("team cache %p: destroyed with %u teams still in it",
                   (void *)cache, cache->size);
     }
-
-    if (!ucc_list_is_empty(&cache->pending_destroy)) {
-        ucc_debug("team cache %p: destroyed with evicted teams not torn down",
-                  (void *)cache);
-    }
-
-    /* All teams are quiesced at context destroy, so no vote is in flight */
-    ucc_assert(ucc_list_is_empty(&cache->reserved));
 
     kh_destroy(ucc_team_cache_map, cache->table);
     ucc_spinlock_destroy(&cache->lock);
@@ -118,13 +93,12 @@ void ucc_team_cache_dump_stats(ucc_team_cache_t *cache)
 
     ucc_debug(
         "team cache stats: lookups=%" PRIu64 " hits=%" PRIu64 " (%.1f%%) "
-        "misses=%" PRIu64 " inserts=%" PRIu64 " evictions=%" PRIu64,
+        "misses=%" PRIu64 " inserts=%" PRIu64,
         cache->stats.lookups,
         cache->stats.hits,
         hit_rate,
         cache->stats.misses,
-        cache->stats.inserts,
-        cache->stats.evictions);
+        cache->stats.inserts);
 }
 
 ucc_status_t ucc_team_cache_identity_build(
@@ -170,12 +144,11 @@ ucc_status_t ucc_team_cache_identity_build(
         members[i] = ucc_ep_map_eval(params->ep_map, i);
     }
 
-    identity->size            = size;
-    identity->self_ep         = self_ep;
-    identity->flags           = (params->mask & UCC_TEAM_PARAM_FIELD_FLAGS)
-                                    ? params->flags : 0;
-    identity->members         = members;
-    identity->instance_cookie = 0; /* stamped later by the agreement vote */
+    identity->size    = size;
+    identity->self_ep = self_ep;
+    identity->flags   = (params->mask & UCC_TEAM_PARAM_FIELD_FLAGS)
+                            ? params->flags : 0;
+    identity->members = members;
 
     /* ext_id is deliberately not hashed: one bucket per membership and flags */
     /* Only a bucket key: the lookup compares the members themselves */
@@ -216,71 +189,6 @@ void ucc_team_cache_identity_free(ucc_team_cache_identity_t *identity)
     memset(identity, 0, sizeof(*identity));
 }
 
-uint64_t ucc_team_cache_next_cookie(ucc_team_cache_t *cache)
-{
-    uint64_t c = ++cache->cache_gen; /* 0 is the unstamped sentinel */
-    if (ucc_unlikely(c == 0)) {
-        c = ++cache->cache_gen;
-    }
-    return c;
-}
-
-/* BAND keeps a value lane and its complement lane only if all ranks agree */
-static inline void ucc_team_cache_vote_set(uint64_t *v, int lane, uint64_t val)
-{
-    v[lane]     = val;
-    v[lane + 1] = ~val;
-}
-
-static inline int ucc_team_cache_vote_agreed(const uint64_t *v, int lane)
-{
-    return v[lane] == ~v[lane + 1];
-}
-
-void ucc_team_cache_vote_fill(
-    uint64_t *v, int prepared, ucc_team_cache_action_t action, uint64_t key,
-    uint64_t cookie, uint64_t parent_cookie, int is_rank0,
-    uint64_t proposed_cookie)
-{
-    int lane;
-
-    if (!prepared) {
-        /* All-ones equality lanes are a BAND no-op */
-        v[UCC_TEAM_CACHE_VOTE_PREPARED] = 0;
-        for (lane = UCC_TEAM_CACHE_VOTE_ACTION;
-             lane < UCC_TEAM_CACHE_VOTE_NEW_COOKIE; lane++) {
-            v[lane] = ~(uint64_t)0;
-        }
-    } else {
-        v[UCC_TEAM_CACHE_VOTE_PREPARED] = 1;
-        ucc_team_cache_vote_set(v, UCC_TEAM_CACHE_VOTE_ACTION,
-                                (uint64_t)action);
-        ucc_team_cache_vote_set(v, UCC_TEAM_CACHE_VOTE_KEY, key);
-        ucc_team_cache_vote_set(v, UCC_TEAM_CACHE_VOTE_COOKIE, cookie);
-        ucc_team_cache_vote_set(v, UCC_TEAM_CACHE_VOTE_PARENT, parent_cookie);
-    }
-    /* Only rank 0 contributes here, so every member reads its value */
-    v[UCC_TEAM_CACHE_VOTE_NEW_COOKIE] = is_rank0 ? proposed_cookie
-                                                 : ~(uint64_t)0;
-}
-
-ucc_team_cache_action_t ucc_team_cache_vote_result(const uint64_t *v)
-{
-    if (v[UCC_TEAM_CACHE_VOTE_PREPARED] == 1 &&
-        ucc_team_cache_vote_agreed(v, UCC_TEAM_CACHE_VOTE_ACTION) &&
-        ucc_team_cache_vote_agreed(v, UCC_TEAM_CACHE_VOTE_KEY) &&
-        ucc_team_cache_vote_agreed(v, UCC_TEAM_CACHE_VOTE_COOKIE) &&
-        ucc_team_cache_vote_agreed(v, UCC_TEAM_CACHE_VOTE_PARENT)) {
-        return (ucc_team_cache_action_t)v[UCC_TEAM_CACHE_VOTE_ACTION];
-    }
-    return UCC_TEAM_CACHE_ACTION_MISS;
-}
-
-uint64_t ucc_team_cache_vote_new_cookie(const uint64_t *v)
-{
-    return v[UCC_TEAM_CACHE_VOTE_NEW_COOKIE];
-}
-
 int ucc_team_cache_is_cacheable(const ucc_team_params_t *params)
 {
     /* Any other field is outside the identity, so a reuse could ignore it */
@@ -289,15 +197,15 @@ int ucc_team_cache_is_cacheable(const ucc_team_params_t *params)
                        UCC_TEAM_PARAM_FIELD_OOB | UCC_TEAM_PARAM_FIELD_EP_MAP |
                        UCC_TEAM_PARAM_FIELD_ID | UCC_TEAM_PARAM_FIELD_FLAGS;
 
-    /* Only a requested id gives the vote a key and keeps the id pool free */
+    /* A requested id is the same on every member and keeps the id pool free */
     if (!(params->mask & UCC_TEAM_PARAM_FIELD_ID) ||
-        (params->id > UCC_SERVICE_COLL_KEY_MAX)) {
+        (params->id > UCC_TEAM_ID_MAX)) {
         return 0;
     }
     return (params->mask & ~covered) == 0;
 }
 
-/* A cached team is on exactly one of live/dormant/reserved, or on none */
+/* A cached team is on exactly one of live/dormant, or on none */
 
 void ucc_team_cache_set_state(ucc_team_cache_t *cache, ucc_team_t *team,
                               ucc_team_cache_state_t state)
@@ -311,10 +219,6 @@ void ucc_team_cache_set_state(ucc_team_cache_t *cache, ucc_team_t *team,
         break;
     case UCC_TEAM_CACHE_STATE_DORMANT:
         ucc_list_add_tail(&cache->dormant, &team->cache_link);
-        break;
-    case UCC_TEAM_CACHE_STATE_RESERVED:
-        /* Stays in the bucket, but no lookup, eviction or drain reaches it */
-        ucc_list_add_tail(&cache->reserved, &team->cache_link);
         break;
     default:
         break;
@@ -369,7 +273,7 @@ void ucc_team_cache_table_erase(ucc_team_cache_t *cache, ucc_team_t *team)
 /* First team in @id's bucket passing every filter, or NULL; under @lock */
 static ucc_team_t *ucc_team_cache_bucket_find(
     ucc_team_cache_t *cache, const ucc_team_cache_identity_t *id,
-    int match_ext_id, ucc_team_cache_state_t want_state, int require_derived)
+    int match_ext_id, ucc_team_cache_state_t want_state)
 {
     ucc_team_cache_map_t *h = cache->table;
     khiter_t              k;
@@ -387,13 +291,6 @@ static ucc_team_t *ucc_team_cache_bucket_find(
             continue;
         }
         if (team->cache_state != want_state) {
-            continue;
-        }
-        /* RESEAT: derived only, never a pool id (the re-key would orphan it),
-           and only when every component of the team can re-seat */
-        if (require_derived &&
-            (!team->is_derived || team->cache_identity.ext_id == 0 ||
-             !team->reseat_ok)) {
             continue;
         }
         if (team->cache_identity.size != id->size ||
@@ -420,7 +317,7 @@ ucc_team_t *ucc_team_cache_lookup(
     cache->stats.lookups++;
     /* A LIVE team already backs a communicator, so match DORMANT only */
     team = ucc_team_cache_bucket_find(
-        cache, id, 1, UCC_TEAM_CACHE_STATE_DORMANT, 0);
+        cache, id, 1, UCC_TEAM_CACHE_STATE_DORMANT);
     if (team) {
         cache->stats.hits++;
         ucc_debug(
@@ -443,19 +340,7 @@ ucc_team_t *ucc_team_cache_lookup_live(
 {
     /* A derived child's ext_id differs from its parent's, so ignore it */
     return ucc_team_cache_bucket_find(
-        cache, id, 0, UCC_TEAM_CACHE_STATE_LIVE, 0);
-}
-
-ucc_team_t *ucc_team_cache_lookup_dormant_derived(
-    ucc_team_cache_t *cache, const ucc_team_cache_identity_t *id)
-{
-    /* RESEAT is external-to-external; a pool-id request would re-key to id 0 */
-    if (id->ext_id == 0) {
-        return NULL;
-    }
-    /* A drifted cid makes the exact lookup miss, so match membership only */
-    return ucc_team_cache_bucket_find(
-        cache, id, 0, UCC_TEAM_CACHE_STATE_DORMANT, 1);
+        cache, id, 0, UCC_TEAM_CACHE_STATE_LIVE);
 }
 
 ucc_status_t ucc_team_cache_insert(ucc_team_cache_t *cache, ucc_team_t *team,
@@ -527,36 +412,6 @@ ucc_status_t ucc_team_cache_insert(ucc_team_cache_t *cache, ucc_team_t *team,
     return UCC_OK;
 }
 
-ucc_team_t *ucc_team_cache_pick_victim(ucc_team_cache_t *cache)
-{
-    ucc_team_t *best = NULL;
-    ucc_team_t *victim;
-
-    if (ucc_list_is_empty(&cache->dormant)) {
-        ucc_debug(
-            "team cache %p: no dormant team to evict", (void *)cache);
-        return NULL;
-    }
-
-    if (cache->eviction == UCC_TEAM_CACHE_EVICTION_LFU) {
-        /* Smallest seq_num wins, ties keep the older */
-        ucc_list_for_each(victim, &cache->dormant, cache_link) {
-            if (best == NULL || victim->seq_num < best->seq_num) {
-                best = victim;
-            }
-        }
-        if (best == NULL) {
-            return NULL;
-        }
-        ucc_debug("team cache %p: LFU victim is team %p (seq_num=%u)",
-                  (void *)cache, (void *)best, best->seq_num);
-        return best;
-    }
-
-    /* FIFO: the head of the dormant list was retained first */
-    return ucc_list_head(&cache->dormant, ucc_team_t, cache_link);
-}
-
 /* Detach @team from the cache table and its list and mark it uncached.
    Callers hold @cache->lock; the identity stays for the caller to free. */
 void ucc_team_cache_detach(ucc_team_cache_t *cache, ucc_team_t *team)
@@ -570,32 +425,9 @@ void ucc_team_cache_admit(ucc_team_t *team)
 {
     ucc_context_t    *ctx   = team->contexts[0];
     ucc_team_cache_t *cache = ctx->team_cache;
-    int               full;
 
     team->cache_pending_insert = 0;
-    if (cache == NULL) {
-        return;
-    }
-    team->reseat_ok = cache->reseat && team->is_derived &&
-                      (ucc_team_cache_caps(team) & UCC_TEAM_CACHE_CAP_RESEAT);
-
-    /* Both take cache->lock, so they must run before the insert below */
-    ucc_team_cache_progress_pending(cache);
-
-    ucc_spin_lock(&cache->lock);
-    full = (cache->size >= cache->max_size);
-    ucc_spin_unlock(&cache->lock);
-    if (cache->eviction != UCC_TEAM_CACHE_EVICTION_NONE && full) {
-        if (UCC_ERR_NO_RESOURCE == ucc_team_cache_evict_one(cache)) {
-            ucc_debug(
-                "team cache at capacity (size=%u/%u), all entries "
-                "live; admitting team %p (hash=0x%" PRIx64 ") un-cached",
-                cache->size,
-                cache->max_size,
-                (void *)team,
-                team->cache_identity.hash);
-        }
-    }
+    ucc_assert(cache != NULL);
 
     ucc_spin_lock(&cache->lock);
     if ((UCC_OK ==
@@ -636,97 +468,4 @@ void ucc_team_cache_drain(ucc_context_t *context)
     }
 
     ucc_assert(ucc_list_is_empty(&cache->dormant));
-
-    while (!ucc_list_is_empty(&cache->pending_destroy)) {
-        ucc_team_cache_progress_pending(cache);
-        if (!ucc_list_is_empty(&cache->pending_destroy)) {
-            ucc_context_progress(context);
-        }
-    }
-}
-
-/* Teams are popped under the lock, since a destroy must not run holding it */
-void ucc_team_cache_progress_pending(ucc_team_cache_t *cache)
-{
-    ucc_team_t  *team;
-    ucc_status_t status;
-    unsigned     pending, i;
-    uint16_t     team_id;
-
-    if (cache == NULL) {
-        return;
-    }
-
-    ucc_spin_lock(&cache->lock);
-    pending = (unsigned)ucc_list_length(&cache->pending_destroy);
-    ucc_spin_unlock(&cache->lock);
-
-    /* Bounded by the initial count so a re-queued team is not retried here */
-    for (i = 0; i < pending; i++) {
-        ucc_spin_lock(&cache->lock);
-        if (ucc_list_is_empty(&cache->pending_destroy)) {
-            ucc_spin_unlock(&cache->lock);
-            break;
-        }
-        team = ucc_list_extract_head(&cache->pending_destroy, ucc_team_t,
-                                     cache_link);
-        ucc_spin_unlock(&cache->lock);
-
-        team_id = team->id;
-        status  = ucc_team_destroy_single(team, UCC_TEAM_DESTROY_FLAG_FORCE);
-        if (status == UCC_INPROGRESS) {
-            ucc_spin_lock(&cache->lock);
-            ucc_list_add_tail(&cache->pending_destroy, &team->cache_link);
-            ucc_spin_unlock(&cache->lock);
-        } else if (status == UCC_OK) {
-            ucc_debug("team cache: evicted team destroy complete "
-                      "(UCC_OK, id=%u)", (unsigned)team_id);
-        }
-    }
-}
-
-unsigned ucc_team_cache_progress_cb(void *arg)
-{
-    ucc_team_cache_t *cache = arg;
-
-    /* Unlocked peek; a stale read only delays the retry to the next call */
-    if (ucc_list_is_empty(&cache->pending_destroy)) {
-        return 0;
-    }
-    ucc_team_cache_progress_pending(cache);
-    return 0;
-}
-
-ucc_status_t ucc_team_cache_evict_one(ucc_team_cache_t *cache)
-{
-    ucc_team_t *victim;
-    uint64_t    hash;
-
-    ucc_spin_lock(&cache->lock);
-
-    victim = ucc_team_cache_pick_victim(cache);
-    if (victim == NULL) {
-        ucc_spin_unlock(&cache->lock);
-        return UCC_ERR_NO_RESOURCE;
-    }
-    ucc_assert(victim->cache_state == UCC_TEAM_CACHE_STATE_DORMANT);
-    hash = victim->cache_identity.hash;
-
-    ucc_team_cache_detach(cache, victim);
-    ucc_list_add_tail(&cache->pending_destroy, &victim->cache_link);
-    cache->stats.evictions++;
-
-    ucc_debug(
-        "team cache %p: evicting dormant team %p (hash=0x%" PRIx64
-        ", size now %u, evictions=%" PRIu64 ")",
-        (void *)cache,
-        (void *)victim,
-        hash,
-        cache->size,
-        cache->stats.evictions);
-
-    ucc_spin_unlock(&cache->lock);
-
-    ucc_team_cache_progress_pending(cache);
-    return UCC_OK;
 }
