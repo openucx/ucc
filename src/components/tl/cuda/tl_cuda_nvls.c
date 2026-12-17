@@ -332,6 +332,58 @@ static ucc_status_t ucc_tl_cuda_nvls_import_handle_fabric(
     return UCC_OK;
 }
 
+static int ucc_tl_cuda_nvls_has_duplicate_gpu(
+    struct ucc_tl_cuda_team *team, int is_multinode)
+{
+    ucc_rank_t size = UCC_TL_TEAM_SIZE(team);
+    ucc_rank_t i, j;
+
+    if (!is_multinode) {
+        if (!team->ids) {
+            return 0;
+        }
+        for (i = 0; i < size; i++) {
+            for (j = i + 1; j < size; j++) {
+                if (ucc_tl_cuda_topo_device_id_equal(&team->ids[i].pci_id,
+                                                     &team->ids[j].pci_id)) {
+                    return 1;
+                }
+            }
+        }
+        return 0;
+    }
+
+    {
+        ucc_team_t *ucc_team = UCC_TL_CORE_TEAM(team);
+        ucc_topo_t *topo     = (ucc_team && ucc_team->artifacts)
+                                   ? UCC_TEAM_TOPO(ucc_team)
+                                   : NULL;
+
+        if (!topo || !topo->device_map.device_ids) {
+            return 0;
+        }
+        for (i = 0; i < size; i++) {
+            ucc_rank_t ri = ucc_ep_map_eval(UCC_TL_TEAM_MAP(team), i);
+            if (ri >= topo->device_map.n_ranks) {
+                continue;
+            }
+            for (j = i + 1; j < size; j++) {
+                ucc_rank_t rj = ucc_ep_map_eval(UCC_TL_TEAM_MAP(team), j);
+                if (rj >= topo->device_map.n_ranks) {
+                    continue;
+                }
+                if (ucc_topo_get_node_host_id(topo, ri) ==
+                        ucc_topo_get_node_host_id(topo, rj) &&
+                    topo->device_map.device_ids[ri] ==
+                        topo->device_map.device_ids[rj]) {
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 ucc_status_t ucc_tl_cuda_nvls_init(
     struct ucc_tl_cuda_team *team, struct ucc_base_context *tl_context)
 {
@@ -374,6 +426,13 @@ ucc_status_t ucc_tl_cuda_nvls_init(
                     "NVLS: team size %u exceeds maximum supported peers %d; "
                     "disabling NVLS for this team",
                     UCC_TL_TEAM_SIZE(team), UCC_TL_CUDA_MAX_NVLS_PEERS);
+            return UCC_ERR_NOT_SUPPORTED;
+        }
+
+        if (ucc_tl_cuda_nvls_has_duplicate_gpu(team, nvls->is_multinode)) {
+            tl_debug(lib,
+                     "NVLS: multiple team ranks share the same GPU; "
+                     "disabling NVLS for this team");
             return UCC_ERR_NOT_SUPPORTED;
         }
 
