@@ -6,6 +6,7 @@
 
 
 #include "tl_mlx5.h"
+#include "components/cl/ucc_cl_type.h"
 #include "tl_mlx5_mcast_coll.h"
 #include "coll_score/ucc_coll_score.h"
 #include "tl_mlx5_mcast_helper.h"
@@ -69,6 +70,11 @@ ucc_status_t ucc_tl_mlx5_mcast_team_init(ucc_base_context_t *base_context,
     oob_p2p_ctx->base_ctx       = context;
     oob_p2p_ctx->base_team      = team_params->team;
     oob_p2p_ctx->my_team_rank   = team_params->rank;
+    /* A BASIC receive can still be pending when HIER starts a broadcast.
+     * Both use the same parent team for recovery. */
+    oob_p2p_ctx->p2p_base_mask  = team_params->scope == UCC_CL_HIER
+                                      ? UCC_BASE_CARGS_MCAST_HIER
+                                      : UCC_BASE_CARGS_MCAST_BASIC;
     oob_p2p_ctx->lib            = mcast_context->lib;
     set.myrank                  = team_params->rank;
     set.map                     = team_params->map;
@@ -120,6 +126,8 @@ ucc_status_t ucc_tl_mlx5_mcast_team_init(ucc_base_context_t *base_context,
         comm->bcast_comm.mcast_prepost_bucket_size
                                             = conf_params->mcast_prepost_bucket_size;
         comm->bcast_comm.wsize              = conf_params->wsize;
+        comm->bcast_comm.flush_on_completion = team_params->scope ==
+                                               UCC_CL_HIER;
         comm->bcast_comm.max_push_send      = conf_params->max_push_send;
         comm->bcast_comm.truly_zero_copy_bcast_enabled =
             conf_params->truly_zero_copy_bcast_enabled;

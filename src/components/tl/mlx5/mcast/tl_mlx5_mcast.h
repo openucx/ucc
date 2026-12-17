@@ -323,6 +323,7 @@ typedef struct ucc_tl_mlx5_mcast_bcast_comm {
     int           wsize;
     uint32_t      mcast_prepost_bucket_size;
     uint8_t       truly_zero_copy_bcast_enabled;
+    uint8_t       flush_on_completion;
     uint32_t      max_push_send;
 } ucc_tl_mlx5_mcast_bcast_comm_t;
 
@@ -486,6 +487,7 @@ typedef struct ucc_tl_mlx5_mcast_oob_p2p_context {
     ucc_context_h   base_ctx;
     ucc_team_h      base_team;
     ucc_rank_t      my_team_rank;
+    uint64_t        p2p_base_mask;
     ucc_subset_t    subset;
     ucc_base_lib_t *lib;
     int             tmp_sbuf;

@@ -195,7 +195,10 @@ typedef struct ucc_base_team_iface {
 enum {
     UCC_BASE_CARGS_MAX_FRAG_COUNT = UCC_BIT(0),
     /* Info is available on nonroot ranks */
-    UCC_BASE_CARGS_NONROOT_INFO   = UCC_BIT(1)
+    UCC_BASE_CARGS_NONROOT_INFO   = UCC_BIT(1),
+    /* Internal active sets on the parent team. */
+    UCC_BASE_CARGS_MCAST_BASIC    = UCC_BIT(2),
+    UCC_BASE_CARGS_MCAST_HIER     = UCC_BIT(3)
 };
 
 typedef struct ucc_buffer_info_asymmetric_memtype {

@@ -28,11 +28,15 @@ static inline ucc_status_t ucc_tl_mlx5_mcast_r_window_recycle(ucc_tl_mlx5_mcast_
     /* When do we need to perform reliability protocol:
        1. Always in the end of the window
        2. For the zcopy case: in the end of collective, because we can't signal completion
-       before made sure that children received the data - user can modify buffer */
+       before made sure that children received the data - user can modify buffer
+       3. HIER must finish recovery while the parent team's transports are
+       available. BASIC may already be gone at subgroup destruction. */
 
     ucc_assert(num_free_win >= 0);
 
-    if (!num_free_win || (req->proto == MCAST_PROTO_ZCOPY && req_completed)) {
+    if (!num_free_win ||
+        (req_completed && (req->proto == MCAST_PROTO_ZCOPY ||
+                           comm->bcast_comm.flush_on_completion))) {
         status = ucc_tl_mlx5_mcast_reliable(comm);
         if (UCC_OK != status) {
             return status;

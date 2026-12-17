@@ -100,8 +100,15 @@ static inline ucc_tl_ucp_task_t *ucc_tl_ucp_init_task(ucc_base_coll_args_t *coll
     ucc_coll_task_init(&task->super, coll_args, team);
 
     if (UCC_COLL_ARGS_ACTIVE_SET(&coll_args->args)) {
-        task->tagged.tag = (coll_args->args.mask & UCC_COLL_ARGS_FIELD_TAG)
-            ? coll_args->args.tag : UCC_TL_UCP_ACTIVE_SET_TAG;
+        if (coll_args->mask & UCC_BASE_CARGS_MCAST_BASIC) {
+            task->tagged.tag = UCC_TL_UCP_MCAST_BASIC_TAG;
+        } else if (coll_args->mask & UCC_BASE_CARGS_MCAST_HIER) {
+            task->tagged.tag = UCC_TL_UCP_MCAST_HIER_TAG;
+        } else {
+            task->tagged.tag = (coll_args->args.mask & UCC_COLL_ARGS_FIELD_TAG)
+                                   ? coll_args->args.tag
+                                   : UCC_TL_UCP_ACTIVE_SET_TAG;
+        }
         task->flags        |= UCC_TL_UCP_TASK_FLAG_SUBSET;
         task->subset.map    = ucc_active_set_to_ep_map(&coll_args->args);
         task->subset.myrank =
