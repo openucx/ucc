@@ -6,6 +6,7 @@
 
 
 #include "tl_mlx5.h"
+#include "components/cl/ucc_cl_type.h"
 #include "tl_mlx5_mcast_coll.h"
 #include "coll_score/ucc_coll_score.h"
 #include "tl_mlx5_mcast_helper.h"
@@ -68,7 +69,11 @@ ucc_status_t ucc_tl_mlx5_mcast_team_init(ucc_base_context_t *base_context,
 
     oob_p2p_ctx->base_ctx       = context;
     oob_p2p_ctx->base_team      = team_params->team;
-    oob_p2p_ctx->my_team_rank   = team_params->rank;
+    /* Recovery runs on the parent team. Keep each subgroup's traffic
+     * separate even when its members coincide with the full team. */
+    oob_p2p_ctx->p2p_tag        = team_params->scope == UCC_CL_BASIC
+                                      ? 0
+                                      : 1 + team_params->scope_id;
     oob_p2p_ctx->lib            = mcast_context->lib;
     set.myrank                  = team_params->rank;
     set.map                     = team_params->map;

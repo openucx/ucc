@@ -17,6 +17,7 @@
 #include "components/tl/ucc_tl_log.h"
 #include "utils/ucc_rcache.h"
 #include "core/ucc_service_coll.h"
+#include "core/ucc_team.h"
 #include "components/mc/ucc_mc.h"
 
 #define POLL_PACKED       16
@@ -327,6 +328,7 @@ typedef struct ucc_tl_mlx5_mcast_bcast_comm {
 } ucc_tl_mlx5_mcast_bcast_comm_t;
 
 typedef struct ucc_tl_mlx5_mcast_coll_comm {
+    ucc_team_flush_t                                flush;
     struct pp_packet                                dummy_packet;
     ucc_tl_mlx5_mcast_coll_context_t               *ctx;
     ucc_tl_mlx5_mcast_coll_comm_init_spec_t         params;
@@ -485,7 +487,7 @@ typedef struct ucc_tl_mlx5_mcast_coll_req {
 typedef struct ucc_tl_mlx5_mcast_oob_p2p_context {
     ucc_context_h   base_ctx;
     ucc_team_h      base_team;
-    ucc_rank_t      my_team_rank;
+    ucc_coll_id_t   p2p_tag;
     ucc_subset_t    subset;
     ucc_base_lib_t *lib;
     int             tmp_sbuf;

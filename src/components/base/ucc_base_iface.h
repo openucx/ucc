@@ -195,8 +195,12 @@ typedef struct ucc_base_team_iface {
 enum {
     UCC_BASE_CARGS_MAX_FRAG_COUNT = UCC_BIT(0),
     /* Info is available on nonroot ranks */
-    UCC_BASE_CARGS_NONROOT_INFO   = UCC_BIT(1)
+    UCC_BASE_CARGS_NONROOT_INFO   = UCC_BIT(1),
+    /* args.tag indexes a private active-set tag, separate from user tags. */
+    UCC_BASE_CARGS_INTERNAL_TAG   = UCC_BIT(2)
 };
+
+#define UCC_BASE_INTERNAL_TAG_COUNT 6
 
 typedef struct ucc_buffer_info_asymmetric_memtype {
     void                   *old_buffer;   /* user buffer replaced by scratch */

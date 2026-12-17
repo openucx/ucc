@@ -51,6 +51,13 @@ void ucc_team_artifacts_put(ucc_team_artifacts_t *a);
 #define UCC_TEAM_CTX_RANKS(_team) ((_team)->artifacts->ctx_ranks)
 #define UCC_TEAM_TOPO(_team)      ((_team)->artifacts->topo)
 
+/* Called on every release poll, including before caching. Components unregister
+ * on cleanup and must return UCC_OK when no work remains. */
+typedef struct ucc_team_flush {
+    ucc_list_link_t link;
+    ucc_status_t (*progress)(struct ucc_team_flush *self);
+} ucc_team_flush_t;
+
 typedef struct ucc_team {
     ucc_team_state_t        state;
     ucc_context_t **        contexts;
@@ -71,6 +78,7 @@ typedef struct ucc_team {
     ucc_score_map_t        *score_map; /*< score map of CLs */
     uint32_t                seq_num;
     ucc_team_cache_identity_t cache_identity;
+    ucc_list_link_t           flush_list;
     ucc_list_link_t           cache_link;  /* live or dormant list */
     ucc_list_link_t           bucket_link; /* same-hash chain off the bucket */
     ucc_team_cache_state_t    cache_state;
