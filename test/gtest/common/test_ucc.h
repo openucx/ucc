@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2022-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2022-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * See file LICENSE for terms.
  */
 
@@ -215,7 +215,11 @@ public:
     static const std::vector<UccTeam_h> &getStaticTeams();
     int n_procs;
     UccJob(int _n_procs = 2, ucc_job_ctx_mode_t _ctx_mode = UCC_JOB_CTX_GLOBAL,
-           ucc_job_env_t vars = ucc_job_env_t());
+           ucc_job_env_t vars = ucc_job_env_t(),
+           const ucc_lib_params_t &lib_params =
+               UccProcess::default_lib_params,
+           const ucc_context_params_t &ctx_params =
+               UccProcess::default_ctx_params);
     ~UccJob();
     std::vector<UccProcess_h> procs;
     UccTeam_h create_team(int n_procs, bool use_team_ep_map = false,

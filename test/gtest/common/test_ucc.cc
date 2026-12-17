@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * See file LICENSE for terms.
  */
 #include "test_ucc.h"
@@ -275,7 +275,9 @@ UccTeam::~UccTeam()
     destroy_team();
 }
 
-UccJob::UccJob(int _n_procs, ucc_job_ctx_mode_t _ctx_mode, ucc_job_env_t vars) :
+UccJob::UccJob(int _n_procs, ucc_job_ctx_mode_t _ctx_mode, ucc_job_env_t vars,
+               const ucc_lib_params_t     &lib_params,
+               const ucc_context_params_t &ctx_params) :
     ta(_n_procs), n_procs(_n_procs), ctx_mode(_ctx_mode)
 
 {
@@ -307,7 +309,8 @@ UccJob::UccJob(int _n_procs, ucc_job_ctx_mode_t _ctx_mode, ucc_job_env_t vars) :
         setenv(v.first.c_str(), v.second.c_str(), 1);
     }
     for (int i = 0; i < n_procs; i++) {
-        procs.push_back(std::make_shared<UccProcess>(i));
+        procs.push_back(
+            std::make_shared<UccProcess>(i, lib_params, ctx_params));
     }
 
     create_context();
