@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2023-2025, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2023-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -19,7 +19,7 @@ static ucc_status_t ucc_tl_mlx5_topo_init(ucc_tl_mlx5_team_t *team)
     ucc_subset_t subset;
     ucc_status_t status;
 
-    status = ucc_ep_map_create_nested(&UCC_TL_CORE_TEAM(team)->ctx_map,
+    status = ucc_ep_map_create_nested(&UCC_TEAM_CTX_MAP(UCC_TL_CORE_TEAM(team)),
                                       &UCC_TL_TEAM_MAP(team), &team->ctx_map);
     if (UCC_OK != status) {
         tl_debug(UCC_TL_TEAM_LIB(team), "failed to create ctx map");
@@ -298,6 +298,14 @@ initial_sync_post:
     }
 
     return UCC_INPROGRESS;
+}
+
+//NOLINTNEXTLINE tl_team is not used
+ucc_status_t ucc_tl_mlx5_team_get_attr(const ucc_base_team_t *tl_team,
+                                       ucc_base_team_attr_t  *attr)
+{
+    attr->cache_caps = UCC_TEAM_CACHE_CAP_DORMANT;
+    return UCC_OK;
 }
 
 ucc_status_t ucc_tl_mlx5_team_get_scores(ucc_base_team_t *tl_team,

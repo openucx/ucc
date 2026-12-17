@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2025, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -37,9 +37,9 @@ UCC_CLASS_INIT_FUNC(ucc_tl_sharp_team_t, ucc_base_context_t *tl_context,
     set.map    = UCC_TL_TEAM_MAP(self);
 
     if (UCC_TL_SHARP_TEAM_LIB(self)->cfg.use_internal_oob) {
-        status = ucc_ep_map_create_nested(&UCC_TL_CORE_TEAM(self)->ctx_map,
-                                 &UCC_TL_TEAM_MAP(self),
-                                 &self->oob_ctx.subset.map);
+        status = ucc_ep_map_create_nested(
+                     &UCC_TEAM_CTX_MAP(UCC_TL_CORE_TEAM(self)),
+                     &UCC_TL_TEAM_MAP(self), &self->oob_ctx.subset.map);
         if (status != UCC_OK) {
             return status;
         }
@@ -269,6 +269,14 @@ ucc_status_t ucc_tl_sharp_coll_init(ucc_base_coll_args_t *coll_args,
 free_task:
     ucc_mpool_put(task);
     return status;
+}
+
+//NOLINTNEXTLINE tl_team is not used
+ucc_status_t ucc_tl_sharp_team_get_attr(const ucc_base_team_t *tl_team,
+                                        ucc_base_team_attr_t  *attr)
+{
+    attr->cache_caps = UCC_TEAM_CACHE_CAP_DORMANT;
+    return UCC_OK;
 }
 
 ucc_status_t ucc_tl_sharp_team_get_scores(ucc_base_team_t  *tl_team,

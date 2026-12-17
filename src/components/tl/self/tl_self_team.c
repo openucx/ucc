@@ -43,6 +43,14 @@ ucc_status_t ucc_tl_self_team_create_test(ucc_base_team_t *tl_team)
     return UCC_OK;
 }
 
+//NOLINTNEXTLINE tl_team is not used
+ucc_status_t ucc_tl_self_team_get_attr(const ucc_base_team_t *tl_team,
+                                       ucc_base_team_attr_t  *attr)
+{
+    attr->cache_caps = UCC_TEAM_CACHE_CAP_DORMANT;
+    return UCC_OK;
+}
+
 ucc_status_t ucc_tl_self_team_get_scores(ucc_base_team_t   *tl_team,
                                          ucc_coll_score_t **score_p)
 {

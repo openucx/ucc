@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -188,7 +188,7 @@ static ucc_status_t ucc_tl_is_reachable(const ucc_base_team_params_t *params,
     for (i = 0; i < params->size; i++) {
         rank = ucc_ep_map_eval(params->map, i);
         if (use_ctx) {
-            rank = ucc_ep_map_eval(core_team->ctx_map, rank);
+            rank = ucc_ep_map_eval(UCC_TEAM_CTX_MAP(core_team), rank);
         }
         addr_header = UCC_ADDR_STORAGE_RANK_HEADER(addr_storage, rank);
         for (j = 0; j < addr_header->n_components; j++) {
@@ -308,3 +308,26 @@ UCC_CLASS_CLEANUP_FUNC(ucc_tl_team_t)
 }
 
 UCC_CLASS_DEFINE(ucc_tl_team_t, void);
+
+ucc_status_t ucc_tl_teams_get_attr(ucc_tl_team_t *const *teams,
+                                   unsigned              n_teams,
+                                   ucc_base_team_attr_t *attr)
+{
+    ucc_base_team_attr_t tl_attr;
+    ucc_status_t         status;
+    unsigned             i;
+
+    attr->cache_caps = UCC_TEAM_CACHE_CAP_DORMANT;
+    for (i = 0; i < n_teams; i++) {
+        if (!teams[i]) {
+            continue;
+        }
+        status = UCC_TL_TEAM_IFACE(teams[i])->team.get_attr(&teams[i]->super,
+                                                            &tl_attr);
+        if (UCC_OK != status) {
+            return status;
+        }
+        attr->cache_caps &= tl_attr.cache_caps;
+    }
+    return UCC_OK;
+}

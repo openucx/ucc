@@ -164,7 +164,7 @@ uint64_t rank_map_cb(uint64_t ep, void *cb_ctx) {
 }
 
 void UccTeam::init_team(bool use_team_ep_map, bool use_ep_range,
-                        bool is_onesided)
+                        bool is_onesided, int64_t team_id)
 {
     ucc_team_params_t                    team_params;
     std::vector<allgather_coll_info_t *> cis;
@@ -199,6 +199,10 @@ void UccTeam::init_team(bool use_team_ep_map, bool use_ep_range,
         if (is_onesided) {
             team_params.mask |= UCC_TEAM_PARAM_FIELD_FLAGS;
             team_params.flags = UCC_TEAM_FLAG_COLL_WORK_BUFFER;
+        }
+        if (team_id >= 0) {
+            team_params.mask |= UCC_TEAM_PARAM_FIELD_ID;
+            team_params.id    = (uint64_t)team_id;
         }
         EXPECT_EQ(UCC_OK,
                   ucc_team_create_post(&(procs[i].p.get()->ctx_h), 1, &team_params,
@@ -251,7 +255,7 @@ void UccTeam::progress()
 }
 
 UccTeam::UccTeam(std::vector<UccProcess_h> &_procs, bool use_team_ep_map,
-                 bool use_ep_range, bool is_onesided)
+                 bool use_ep_range, bool is_onesided, int64_t team_id)
 {
     n_procs = _procs.size();
     ag.resize(n_procs);
@@ -262,7 +266,7 @@ UccTeam::UccTeam(std::vector<UccProcess_h> &_procs, bool use_team_ep_map,
         a.phase = AG_INIT;
     }
     copy_complete_count = 0;
-    init_team(use_team_ep_map, use_ep_range, is_onesided);
+    init_team(use_team_ep_map, use_ep_range, is_onesided, team_id);
     // test_allgather(128);
 }
 
@@ -570,7 +574,8 @@ void UccJob::cleanup()
 }
 
 UccTeam_h UccJob::create_team(int _n_procs, bool use_team_ep_map,
-                              bool use_ep_range, bool is_onesided)
+                              bool use_ep_range, bool is_onesided,
+                              int64_t team_id)
 {
     EXPECT_GE(n_procs, _n_procs);
     std::vector<UccProcess_h> team_procs;
@@ -578,11 +583,12 @@ UccTeam_h UccJob::create_team(int _n_procs, bool use_team_ep_map,
         team_procs.push_back(procs[i]);
     }
     return std::make_shared<UccTeam>(team_procs, use_team_ep_map, use_ep_range,
-                                     is_onesided);
+                                     is_onesided, team_id);
 }
 
 UccTeam_h UccJob::create_team(std::vector<int> &ranks, bool use_team_ep_map,
-                              bool use_ep_range, bool is_onesided)
+                              bool use_ep_range, bool is_onesided,
+                              int64_t team_id)
 {
     EXPECT_GE(n_procs, ranks.size());
     std::vector<UccProcess_h> team_procs;
@@ -590,7 +596,7 @@ UccTeam_h UccJob::create_team(std::vector<int> &ranks, bool use_team_ep_map,
         team_procs.push_back(procs[ranks[i]]);
     }
     return std::make_shared<UccTeam>(team_procs, use_team_ep_map, use_ep_range,
-                                     is_onesided);
+                                     is_onesided, team_id);
 }
 
 UccReq::UccReq(UccTeam_h _team, ucc_coll_args_t *args) :

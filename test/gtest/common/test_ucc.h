@@ -173,7 +173,8 @@ class UccTeam {
         UccTeam *self;
     } allgather_coll_info_t;
     std::vector<struct allgather_data> ag;
-    void init_team(bool use_team_ep_map, bool use_ep_range, bool is_onesided);
+    void init_team(bool use_team_ep_map, bool use_ep_range, bool is_onesided,
+                   int64_t team_id);
     void destroy_team();
     void test_allgather(size_t msglen);
     static ucc_status_t allgather(void *src_buf, void *recv_buf, size_t size,
@@ -185,8 +186,10 @@ public:
     int n_procs;
     void progress();
     std::vector<proc> procs;
+    /* @team_id >= 0 is passed as the requested team id */
     UccTeam(std::vector<UccProcess_h> &_procs, bool use_team_ep_map = false,
-            bool use_ep_range = true, bool is_onesided = false);
+            bool use_ep_range = true, bool is_onesided = false,
+            int64_t team_id = -1);
     ~UccTeam();
 };
 typedef std::shared_ptr<UccTeam> UccTeam_h;
@@ -216,9 +219,11 @@ public:
     ~UccJob();
     std::vector<UccProcess_h> procs;
     UccTeam_h create_team(int n_procs, bool use_team_ep_map = false,
-                          bool use_ep_range = true, bool is_onesided = false);
+                          bool use_ep_range = true, bool is_onesided = false,
+                          int64_t team_id = -1);
     UccTeam_h create_team(std::vector<int> &ranks, bool use_team_ep_map = false,
-                          bool use_ep_range = true, bool is_onesided = false);
+                          bool use_ep_range = true, bool is_onesided = false,
+                          int64_t team_id = -1);
     void create_context();
     ucc_job_ctx_mode_t ctx_mode;
 };

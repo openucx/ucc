@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2022, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -10,7 +10,9 @@
 #include "ucc/api/ucc.h"
 #include "utils/ucc_datastruct.h"
 #include "utils/ucc_coll_utils.h"
+#include "utils/ucc_list.h"
 #include "ucc_context.h"
+#include "ucc_team_cache.h"
 #include "utils/ucc_math.h"
 #include "components/base/ucc_base_iface.h"
 #include "components/cl/ucc_cl.h"
@@ -18,6 +20,7 @@
 #include "coll_score/ucc_coll_score.h"
 
 typedef struct ucc_service_coll_req ucc_service_coll_req_t;
+
 typedef enum {
     UCC_TEAM_ADDR_EXCHANGE,
     UCC_TEAM_SERVICE_TEAM,
@@ -25,6 +28,28 @@ typedef enum {
     UCC_TEAM_CL_CREATE,
     UCC_TEAM_ACTIVE,
 } ucc_team_state_t;
+
+/* Refcounted holder of the per-team state that derived teams may share */
+typedef struct ucc_team_artifacts {
+    ucc_ep_map_t   ctx_map;   /*< map to the ctx ranks, set if CTX is global */
+    ucc_rank_t    *ctx_ranks; /*< UCC-owned backing array of ctx_map, or NULL */
+    ucc_topo_t    *topo;      /*< subset topology */
+    int            refcount;  /*< number of teams pointing at this holder */
+    ucc_spinlock_t lock;      /*< guards refcount */
+} ucc_team_artifacts_t;
+
+/* Allocate a holder, refcount 1, artifacts zeroed */
+ucc_team_artifacts_t *ucc_team_artifacts_alloc(void);
+
+/* Add a reference and return @a, for call site convenience */
+ucc_team_artifacts_t *ucc_team_artifacts_get(ucc_team_artifacts_t *a);
+
+/* Drop a reference; at zero release the contents and the holder */
+void ucc_team_artifacts_put(ucc_team_artifacts_t *a);
+
+#define UCC_TEAM_CTX_MAP(_team)   ((_team)->artifacts->ctx_map)
+#define UCC_TEAM_CTX_RANKS(_team) ((_team)->artifacts->ctx_ranks)
+#define UCC_TEAM_TOPO(_team)      ((_team)->artifacts->topo)
 
 typedef struct ucc_team {
     ucc_team_state_t        state;
@@ -41,13 +66,19 @@ typedef struct ucc_team {
     ucc_tl_team_t *         service_team;
     ucc_service_coll_req_t *sreq;
     ucc_addr_storage_t      addr_storage; /*< addresses of team endpoints */
-    ucc_rank_t *            ctx_ranks;
     void *                  oob_req;
-    ucc_ep_map_t            ctx_map; /*< map to the ctx ranks, defined if CTX
-                                  type is global (oob provided) */
-    ucc_topo_t             *topo;
+    ucc_team_artifacts_t   *artifacts; /*< ctx_map/ctx_ranks/topo holder */
     ucc_score_map_t        *score_map; /*< score map of CLs */
     uint32_t                seq_num;
+    ucc_team_cache_identity_t cache_identity;
+    ucc_list_link_t           cache_link;  /* live or dormant list */
+    ucc_list_link_t           bucket_link; /* same-hash chain off the bucket */
+    ucc_team_cache_state_t    cache_state;
+    int                       cache_pending_insert; /* cacheable, not yet in */
+    int                       is_derived; /* borrows a parent's artifacts */
+    uint32_t                  persistent_coll_count; /* handles, atomic */
+    uint8_t                   internal_oob; /* bp.params.oob is UCC-owned */
+    ucc_status_t              destroy_status; /* forced-teardown error */
 } ucc_team_t;
 
 /* If the bit is set then team_id is provided by the user */
@@ -60,6 +91,25 @@ void ucc_copy_team_params(ucc_team_params_t *dst, const ucc_team_params_t *src);
 /* Team-id pool bit helpers; bit (pos - 1) of word i encodes id i * 64 + pos */
 int  ucc_team_id_pool_ffs_clear(uint64_t *value);
 void ucc_team_id_pool_set_bit(uint64_t *local, int id);
+
+/* Non-zero if @parent is ACTIVE with materialized artifacts to lend */
+int ucc_team_can_derive_from(const ucc_team_t *parent);
+
+/* Attach @team to @held_artifacts, consuming that reference */
+void ucc_team_init_derived(
+    ucc_team_t *team, ucc_team_artifacts_t *held_artifacts);
+
+enum {
+    /* Go on past a failed component, return its status once all is freed */
+    UCC_TEAM_DESTROY_FLAG_FORCE = UCC_BIT(0)
+};
+
+/* Polls: returns UCC_INPROGRESS until every component has been destroyed */
+ucc_status_t ucc_team_destroy_single(ucc_team_h team, unsigned flags);
+
+/* What every CL team of @team lets the cache do, as
+   ucc_base_team_cache_cap_t flags */
+uint32_t ucc_team_cache_caps(ucc_team_t *team);
 
 /* Returns addressing information for "rank" in a team.
    If ucc context was created with OOB then addr storage is located on context.
@@ -77,7 +127,8 @@ ucc_get_team_ep_header(ucc_context_t *context, ucc_team_t *team,
                                            : &team->addr_storage;
     ucc_rank_t          storage_rank =
         context->addr_storage.storage
-                     ? (team ? ucc_ep_map_eval(team->ctx_map, rank) : rank)
+                     ? (team ? ucc_ep_map_eval(UCC_TEAM_CTX_MAP(team), rank)
+                             : rank)
                      : rank;
 
     return UCC_ADDR_STORAGE_RANK_HEADER(storage, storage_rank);
@@ -107,12 +158,14 @@ static inline void *ucc_get_team_ep_addr(ucc_context_t *context,
 
 static inline ucc_rank_t ucc_get_ctx_rank(ucc_team_t *team, ucc_rank_t team_rank)
 {
-    return ucc_ep_map_eval(team->ctx_map, team_rank);
+    return ucc_ep_map_eval(UCC_TEAM_CTX_MAP(team), team_rank);
 }
 
 static inline ucc_host_id_t ucc_team_rank_host_id(ucc_rank_t rank, ucc_team_t *team)
 {
-    return team->topo->topo->procs[ucc_get_ctx_rank(team, rank)].host_id;
+    ucc_topo_t *topo = UCC_TEAM_TOPO(team);
+
+    return topo->topo->procs[ucc_get_ctx_rank(team, rank)].host_id;
 }
 
 static inline int ucc_team_ranks_on_same_node(ucc_rank_t rank1, ucc_rank_t rank2,

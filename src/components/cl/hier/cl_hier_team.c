@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2025, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -47,13 +47,13 @@ UCC_CLASS_INIT_FUNC(ucc_cl_hier_team_t, ucc_base_context_t *cl_context,
     ucc_tl_lib_t              *tl_lib;
     ucc_base_lib_attr_t        attr;
 
-    if (!params->team->topo) {
+    if (!UCC_TEAM_TOPO(params->team)) {
         cl_debug(cl_context->lib,
                 "can't create hier team without topology data");
         return UCC_ERR_INVALID_PARAM;
     }
 
-    if (ucc_topo_is_single_node(params->team->topo)) {
+    if (ucc_topo_is_single_node(UCC_TEAM_TOPO(params->team))) {
         cl_debug(cl_context->lib, "skipping single node team");
         return UCC_ERR_INVALID_PARAM;
     }
@@ -65,7 +65,8 @@ UCC_CLASS_INIT_FUNC(ucc_cl_hier_team_t, ucc_base_context_t *cl_context,
     for (i = 0; i < UCC_HIER_SBGP_LAST; i++) {
         hs = &self->sbgps[i];
         if (hs->state == UCC_HIER_SBGP_ENABLED) {
-            hs->sbgp = ucc_topo_get_sbgp(params->team->topo, hs->sbgp_type);
+            hs->sbgp = ucc_topo_get_sbgp(UCC_TEAM_TOPO(params->team),
+                                         hs->sbgp_type);
             if (hs->sbgp->status != UCC_SBGP_ENABLED) {
                 /* SBGP of that type either not exists or the calling process
                  * is not part of subgroup
@@ -343,6 +344,27 @@ ucc_status_t ucc_cl_hier_team_create_test(ucc_base_team_t *cl_team)
     }
 
     return status;
+}
+
+ucc_status_t ucc_cl_hier_team_get_attr(const ucc_base_team_t *cl_team,
+                                       ucc_base_team_attr_t  *attr)
+{
+    const ucc_cl_hier_team_t *team =
+        ucc_derived_of(cl_team, ucc_cl_hier_team_t);
+    ucc_base_team_attr_t      sbgp_attr;
+    ucc_status_t              status;
+    int                       i;
+
+    attr->cache_caps = UCC_TEAM_CACHE_CAP_DORMANT;
+    for (i = 0; i < UCC_HIER_SBGP_LAST; i++) {
+        status = ucc_tl_teams_get_attr(team->sbgps[i].tl_teams,
+                                       team->sbgps[i].n_tls, &sbgp_attr);
+        if (UCC_OK != status) {
+            return status;
+        }
+        attr->cache_caps &= sbgp_attr.cache_caps;
+    }
+    return UCC_OK;
 }
 
 ucc_status_t ucc_cl_hier_team_get_scores(ucc_base_team_t   *cl_team,

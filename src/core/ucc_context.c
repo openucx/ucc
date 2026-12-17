@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -8,6 +8,8 @@
 #include <stddef.h>
 #include "ucc_context.h"
 #include "components/topo/ucc_topo.h"
+#include "ucc_team.h"
+#include "ucc_team_cache.h"
 #include "utils/ucc_proc_info.h"
 #include "components/cl/ucc_cl.h"
 #include "components/tl/ucc_tl.h"
@@ -19,6 +21,8 @@
 #include "utils/ucc_string.h"
 #include "utils/ucc_debug.h"
 #include "ucc_progress_queue.h"
+
+/* The TL that provides the context service team */
 
 static uint32_t ucc_context_seq_num = 0;
 static ucc_config_field_t ucc_context_config_table[] = {
@@ -45,6 +49,35 @@ static ucc_config_field_t ucc_context_config_table[] = {
      "is relevant when internal team id allocation takes place.",
      ucc_offsetof(ucc_context_config_t, team_ids_pool_size),
      UCC_CONFIG_TYPE_UINT},
+
+    {"TEAM_CACHE_ENABLE", "n",
+     "Retain destroyed teams so that a later create with identical membership\n"
+     "can reuse the already built team. Every member of a team must create\n"
+     "and destroy it alike. Experimental.",
+     ucc_offsetof(ucc_context_config_t, team_cache_enable),
+     UCC_CONFIG_TYPE_BOOL},
+
+    {"TEAM_CACHE_MAX_SIZE", "128",
+     "Maximum number of teams the team cache of a context tracks, in use or\n"
+     "retained. A team created while the cache is full is not cached.",
+     ucc_offsetof(ucc_context_config_t, team_cache_max_size),
+     UCC_CONFIG_TYPE_UINT},
+
+    {"TEAM_CACHE_DISABLE_LINEAR_CHECK", "n",
+     "Trust the 64 bit identity hash alone on lookup and skip the exact\n"
+     "membership compare. Faster, but a hash collision would then reuse the\n"
+     "wrong team.",
+     ucc_offsetof(ucc_context_config_t, team_cache_disable_linear_check),
+     UCC_CONFIG_TYPE_BOOL},
+
+    {"TEAM_CACHE_DERIVED", "y",
+     "Reuse the shared artifacts of a still live cached team when a create\n"
+     "duplicates its membership, as MPI_Comm_dup does. The derived team gets\n"
+     "its own team id and borrows the parent membership and topology. When\n"
+     "off, such a create is an independent full build. Requires\n"
+     "UCC_TEAM_CACHE_ENABLE.",
+     ucc_offsetof(ucc_context_config_t, team_cache_derived),
+     UCC_CONFIG_TYPE_BOOL},
 
     {"INTERNAL_OOB", "1",
      "Use internal OOB transport for team creation. Available for ucc_context "
@@ -467,6 +500,8 @@ err:
         tl_lib->iface->context.destroy(&ctx->tl_ctx[i]->super);
     }
     ucc_free(ctx->tl_ctx);
+    ctx->tl_ctx   = NULL;
+    ctx->n_tl_ctx = 0;
     return status;
 }
 
@@ -868,6 +903,26 @@ exit_err:
     return status;
 }
 
+/* Create the team cache of @ctx */
+static ucc_status_t ucc_context_team_cache_init(
+    ucc_context_t *ctx, const ucc_context_config_t *config)
+{
+    uint32_t     cache_max = config->team_cache_max_size;
+    ucc_status_t status;
+
+    status = ucc_team_cache_init(&ctx->team_cache, cache_max,
+                                 config->team_cache_disable_linear_check);
+    if (UCC_OK != status) {
+        /* Fatal, not degraded: only configuration may decide caching, so
+           that every rank decides alike */
+        ucc_error("failed to init team cache: %s", ucc_status_string(status));
+        return status;
+    }
+    ctx->team_cache->derived = config->team_cache_derived;
+    ucc_debug("team cache enabled (max_size=%u)", cache_max);
+    return UCC_OK;
+}
+
 ucc_status_t ucc_context_create_proc_info(
     ucc_lib_h lib, const ucc_context_params_t *params,
     const ucc_context_config_h config, ucc_context_h *context,
@@ -906,6 +961,13 @@ ucc_status_t ucc_context_create_proc_info(
     ctx->rank              = UCC_RANK_MAX;
     ctx->lib               = lib;
     ctx->ids.pool_size     = config->team_ids_pool_size;
+    ucc_spinlock_init(&ctx->ids.lock, 0);
+    if (config->team_cache_enable) {
+        status = ucc_context_team_cache_init(ctx, config);
+        if (UCC_OK != status) {
+            goto error_ctx;
+        }
+    }
     ucc_list_head_init(&ctx->progress_list);
     ucc_copy_context_params(&ctx->params, params);
     ucc_copy_context_params(&b_params.params, params);
@@ -1067,7 +1129,7 @@ ucc_status_t ucc_context_create_proc_info(
     if (0 == ctx->n_cl_ctx) {
         ucc_error("no CL context created in ucc_context_create");
         status = UCC_ERR_NO_MESSAGE;
-        goto error_ctx;
+        goto error_ctx_create;
     }
 
     /* Initialize ctx thread mode:
@@ -1150,7 +1212,7 @@ ucc_status_t ucc_context_create_proc_info(
                 if (ucc_tl_is_required(lib, tl_lib->iface, 1)) {
                     ucc_error("ctx create epilog for %s failed with status: %s",
                               tl_lib->iface->super.name, ucc_status_string(status));
-                    goto error_ctx_create_epilog;
+                    goto error_ctx_create;
                 } else {
                     ucc_debug("ctx create epilog for %s failed with status: %s",
                               tl_lib->iface->super.name, ucc_status_string(status));
@@ -1171,7 +1233,7 @@ ucc_status_t ucc_context_create_proc_info(
     if (0 == created_ctx_counter) {
         ucc_error("no TL context created");
         status = UCC_ERR_NO_RESOURCE;
-        goto error_ctx_create_epilog;
+        goto error_ctx_create;
     }
 
     ucc_debug("created ucc context %p for lib %s: type %s, thread mode %s, oob %s, num eps %d, num ppn %d",
@@ -1184,23 +1246,49 @@ ucc_status_t ucc_context_create_proc_info(
     *context = ctx;
     return UCC_OK;
 
-error_ctx_create_epilog:
-    for (j = 0; j < created_ctx_counter; j++) {
-        tl_ctx = ctx->tl_ctx[j];
-        tl_lib = ucc_derived_of(tl_ctx->super.lib, ucc_tl_lib_t);
-        tl_lib->iface->context.destroy(&tl_ctx->super);
-    }
 error_ctx_create:
     for (i = 0; i < ctx->n_cl_ctx; i++) {
-        config->cl_cfgs[i]->cl_lib->iface->context.destroy(
-            &ctx->cl_ctx[i]->super);
+        cl_lib = ucc_derived_of(ctx->cl_ctx[i]->super.lib, ucc_cl_lib_t);
+        cl_lib->iface->context.destroy(&ctx->cl_ctx[i]->super);
     }
     ucc_free(ctx->cl_ctx);
 error_ctx:
+    /* No peer runs the matching OOB teardown of a failed create */
+    ctx->params.mask &= ~UCC_CONTEXT_PARAM_FIELD_OOB;
+    for (i = 0; i < ctx->n_tl_ctx; i++) {
+        tl_ctx = ctx->tl_ctx[i];
+        if ((ctx->service_team != NULL) && (tl_ctx == ctx->service_ctx)) {
+            /* Destroyed last, as in ucc_context_destroy */
+            continue;
+        }
+        tl_lib = ucc_derived_of(tl_ctx->super.lib, ucc_tl_lib_t);
+        tl_lib->iface->context.destroy(&tl_ctx->super);
+    }
+    if (ctx->service_team != NULL) {
+        while (UCC_INPROGRESS ==
+               UCC_TL_CTX_IFACE(ctx->service_ctx)
+                   ->team.destroy(&ctx->service_team->super)) {
+            ucc_context_progress(ctx);
+        }
+        ucc_tl_context_put(ctx->service_ctx);
+        tl_lib = ucc_derived_of(ctx->service_ctx->super.lib, ucc_tl_lib_t);
+        tl_lib->iface->context.destroy(&ctx->service_ctx->super);
+    }
+    ucc_free(ctx->tl_ctx);
+    ucc_free(ctx->all_tls.names);
+    if (ctx->pq != NULL) {
+        ucc_progress_queue_finalize(ctx->pq);
+    }
+    ucc_config_names_array_free(&ctx->net_devices);
+    if (ctx->attr.mask & UCC_CONTEXT_ATTR_FIELD_CTX_ADDR) {
+        ucc_free(ctx->attr.ctx_addr);
+    }
     ucc_context_topo_cleanup(ctx->topo);
     ctx->topo = NULL;
     ucc_free(ctx->addr_storage.storage);
     ctx->addr_storage.storage = NULL;
+    ucc_team_cache_destroy(ctx->team_cache); /* NULL-safe */
+    ucc_spinlock_destroy(&ctx->ids.lock);
     ucc_free(ctx);
 error:
     return status;
@@ -1234,6 +1322,14 @@ ucc_status_t ucc_context_destroy(ucc_context_t *context)
 
     if (UCC_OK != ucc_context_free_attr(&context->attr)) {
         ucc_error("failed to free context attributes");
+    }
+
+    /* Retained teams hold CL/TL refs, so drain before those are destroyed */
+    if (context->team_cache) {
+        ucc_team_cache_dump_stats(context->team_cache);
+        ucc_team_cache_drain(context);
+        ucc_team_cache_destroy(context->team_cache);
+        context->team_cache = NULL;
     }
     for (i = 0; i < context->n_cl_ctx; i++) {
         cl_ctx = context->cl_ctx[i];
@@ -1282,6 +1378,7 @@ ucc_status_t ucc_context_destroy(ucc_context_t *context)
     ucc_free(context->all_tls.names);
     ucc_free(context->tl_ctx);
     ucc_free(context->ids.pool);
+    ucc_spinlock_destroy(&context->ids.lock);
     ucc_free(context);
     return UCC_OK;
 }
