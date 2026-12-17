@@ -195,11 +195,12 @@ ucc_cl_hier_reduce_2step_frag_init(ucc_base_coll_args_t *coll_args,
                                    ucc_base_team_t *team,
                                    ucc_schedule_t **frag_p)
 {
-    int          n_frags = sp->super.n_tasks;
-    ucc_status_t status;
+    int                  n_frags = sp->super.n_tasks;
+    ucc_base_coll_args_t args;
+    ucc_status_t         status;
 
-    status = ucc_cl_hier_reduce_2step_init_schedule(coll_args, team, frag_p,
-                                                     n_frags);
+    status = ucc_cl_hier_reduce_2step_init_schedule(
+        ucc_cl_hier_frag_args(coll_args, sp, &args), team, frag_p, n_frags);
     return status;
 }
 

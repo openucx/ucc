@@ -195,10 +195,11 @@ static ucc_status_t ucc_cl_hier_bcast_2step_frag_init(
     ucc_base_coll_args_t *coll_args, ucc_schedule_pipelined_t *sp,
     ucc_base_team_t *team,           ucc_schedule_t **frag_p)
 {
-    int n_frags = sp->super.n_tasks;
+    int                  n_frags = sp->super.n_tasks;
+    ucc_base_coll_args_t args;
 
-    return ucc_cl_hier_bcast_2step_init_schedule(coll_args, team, frag_p,
-                                                 n_frags);
+    return ucc_cl_hier_bcast_2step_init_schedule(
+        ucc_cl_hier_frag_args(coll_args, sp, &args), team, frag_p, n_frags);
 }
 
 static ucc_status_t ucc_cl_hier_2step_bcast_start(ucc_coll_task_t *task)
