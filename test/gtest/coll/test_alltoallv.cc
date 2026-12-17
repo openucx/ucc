@@ -294,6 +294,35 @@ UCC_TEST_P(test_alltoallv_alg, hybrid)
     data_fini(ctxs);
 }
 
+UCC_TEST_P(test_alltoallv_alg, hier_persistent)
+{
+    int                  n_procs  = 8;
+    ucc_memory_type_t    mem_type = std::get<0>(GetParam());
+    gtest_ucc_inplace_t  inplace  = std::get<1>(GetParam());
+    const ucc_datatype_t dtype    = std::get<2>(GetParam());
+    const int            n_calls  = 3;
+
+    ASSERT_NE(inplace, TEST_INPLACE);
+    ucc_job_env_t env = {
+        {"UCC_CLS", "all"}, {"UCC_CL_HIER_TUNE", "alltoallv:0-inf:inf"}};
+    UccJob        job(n_procs, UccJob::UCC_JOB_CTX_GLOBAL, env);
+    UccTeam_h     team = job.create_team(n_procs);
+    UccCollCtxVec ctxs;
+
+    coll_mask = UCC_COLL_ARGS_FIELD_FLAGS;
+    SET_MEM_TYPE(mem_type);
+    data_init(n_procs, dtype, 16, ctxs, true);
+    UccReq req(team, ctxs);
+
+    for (auto i = 0; i < n_calls; i++) {
+        req.start();
+        ASSERT_EQ(UCC_OK, req.wait());
+        EXPECT_EQ(true, data_validate(ctxs));
+        reset(ctxs);
+    }
+    data_fini(ctxs);
+}
+
 UCC_TEST_P(test_alltoallv_2, multiple)
 {
     ucc_memory_type_t           mem_type = std::get<0>(GetParam());

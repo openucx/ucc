@@ -282,10 +282,21 @@ ucc_status_t ucc_schedule_add_task(ucc_schedule_t *schedule,
 ucc_status_t ucc_schedule_start(ucc_coll_task_t *task)
 {
     ucc_schedule_t *schedule = ucc_derived_of(task, ucc_schedule_t);
+    int             i;
 
     schedule->n_completed_tasks  = 0;
     schedule->super.status       = UCC_INPROGRESS;
     schedule->super.super.status = UCC_INPROGRESS;
+    /* A persistent collective posts the schedule again: re-arm the task
+       dependencies. Pipelined schedules and their fragments keep counting
+       across restarts, ucc_schedule_pipelined_post() resets them. */
+    if (!(task->flags & UCC_COLL_TASK_FLAG_IS_PIPELINED_SCHEDULE) &&
+        !(task->schedule && (task->schedule->super.flags &
+                             UCC_COLL_TASK_FLAG_IS_PIPELINED_SCHEDULE))) {
+        for (i = 0; i < schedule->n_tasks; i++) {
+            schedule->tasks[i]->n_deps_satisfied = 0;
+        }
+    }
     return ucc_event_manager_notify(&schedule->super,
                                     UCC_EVENT_SCHEDULE_STARTED);
 }
