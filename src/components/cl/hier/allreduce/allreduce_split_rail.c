@@ -97,9 +97,12 @@ static ucc_status_t ucc_cl_hier_allreduce_split_rail_frag_setup(
 }
 
 static ucc_status_t ucc_cl_hier_allreduce_split_rail_frag_init(
-    ucc_base_coll_args_t *coll_args, ucc_schedule_pipelined_t *sp,
+    ucc_base_coll_args_t *init_args, ucc_schedule_pipelined_t *sp,
     ucc_base_team_t *team, ucc_schedule_t **frag_p)
 {
+    ucc_base_coll_args_t    frag_args;
+    ucc_base_coll_args_t   *coll_args =
+        ucc_cl_hier_frag_args(init_args, sp, &frag_args);
     ucc_cl_hier_team_t *    cl_team = ucc_derived_of(team, ucc_cl_hier_team_t);
     size_t           dt_size = ucc_dt_size(coll_args->args.dst.info.datatype);
     ucc_status_t     status  = UCC_OK;
@@ -119,6 +122,7 @@ static ucc_status_t ucc_cl_hier_allreduce_split_rail_frag_init(
     if (ucc_unlikely(!cl_schedule)) {
         return UCC_ERR_NO_MEMORY;
     }
+    cl_schedule->allreduce_split_rail.counts = NULL;
 
     schedule = &cl_schedule->super.super;
     status   = ucc_schedule_init(schedule, coll_args, team);
@@ -254,6 +258,7 @@ err_ar:
         ucc_collective_finalize(&task_rs->super);
     }
 err_rs:
+    ucc_free(cl_schedule->allreduce_split_rail.counts);
     ucc_cl_hier_put_schedule(schedule);
     return status;
 }
