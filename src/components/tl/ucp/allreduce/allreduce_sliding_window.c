@@ -116,7 +116,8 @@ ucc_tl_ucp_allreduce_sliding_window_start(ucc_coll_task_t *coll_task)
         pipe, rank, put_window_size);
 
     pipe->my_count = ucc_buffer_block_count(count_total, size, rank);
-    pipe->my_offset = ucc_buffer_block_offset(count_total * dt_size, size, rank);
+    pipe->my_offset = ucc_buffer_block_offset(count_total, size, rank) *
+                      dt_size;
 
     rdma_task->allreduce_sliding_window.reduce_task = NULL;
 
@@ -186,6 +187,12 @@ ucc_tl_ucp_allreduce_sliding_window_rdma_task_finalize(
     ucc_tl_ucp_allreduce_sliding_window_free_rkeys(coll_task);
     ucc_tl_ucp_allreduce_sliding_window_free_task(coll_task);
     ucc_tl_ucp_allreduce_sliding_window_free_pipe(coll_task);
+    /* never return an allgather that is still in the progress queue */
+    if (task->allreduce_sliding_window.allgather_task != NULL &&
+        task->allreduce_sliding_window.allgather_task->super.status !=
+            UCC_INPROGRESS) {
+        ucc_tl_ucp_coll_finalize(task->allreduce_sliding_window.allgather_task);
+    }
 
     st = ucc_tl_ucp_coll_finalize(coll_task);
 
@@ -265,7 +272,7 @@ static inline void ucc_tl_ucp_allreduce_sliding_window_key_exchange_progress(
         goto err;
     }
     if (UCC_INPROGRESS == status) {
-        ucc_tl_ucp_allgather_ring_progress(allgather_task);
+        /* the allgather is progressed by the progress queue */
         return;
     }
     ucc_assert(status == UCC_OK);
@@ -275,9 +282,6 @@ static inline void ucc_tl_ucp_allreduce_sliding_window_key_exchange_progress(
         ucc_tl_ucp_allreduce_sliding_window_allgather_info_finalize(task),
         err, status);
 
-out:
-    ucc_tl_ucp_coll_finalize(allgather_task);
-    task->allreduce_sliding_window.allgather_task = NULL;
     return;
 err:
     ucc_tl_ucp_allreduce_sliding_window_free_task(coll_task);
@@ -285,7 +289,8 @@ err:
     tl_error(coll_task->team->context->lib,
                 "key exchange failure: %s",
                 ucc_status_string(status));
-    goto out;
+    ucc_tl_ucp_coll_finalize(allgather_task);
+    task->allreduce_sliding_window.allgather_task = NULL;
 }
 
 static inline void ucc_tl_ucp_allreduce_sliding_window_mark_redbuf_free(
@@ -353,7 +358,11 @@ void ucc_tl_ucp_allreduce_sliding_window_rdma_progress(ucc_coll_task_t *coll_tas
 
     ucc_assert(host_team_size > 0);
 
-    if (allgather_task != NULL) {
+    // Every post waits for the allgather: peers' buffers must not be accessed
+    // before they have posted too. The keys are unpacked after the first one.
+    if (allgather_task != NULL &&
+        (allgather_task->super.status != UCC_OK ||
+         task->allreduce_sliding_window.bufs->dst_rkeys[0] == NULL)) {
         ucc_tl_ucp_allreduce_sliding_window_key_exchange_progress(coll_task);
         return;
     }
