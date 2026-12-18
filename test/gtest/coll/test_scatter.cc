@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2023-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * See file LICENSE for terms.
  */
 
@@ -167,7 +167,6 @@ UCC_TEST_P(test_scatter_0, single)
     UccTeam_h                 team     = UccJob::getStaticTeams()[team_id];
     int                       size     = team->procs.size();
     UccCollCtxVec             ctxs;
-    GTEST_SKIP(); //scatter not implemented as stand alone in TL/UCP
 
     set_inplace(inplace);
     SET_MEM_TYPE(mem_type);
@@ -175,6 +174,8 @@ UCC_TEST_P(test_scatter_0, single)
 
     data_init(size, dtype, count, ctxs, false);
     UccReq req(team, ctxs);
+    /* TL/UCP has no scatter: teams spanning nodes skip */
+    CHECK_REQ_NOT_SUPPORTED_SKIP(req, data_fini(ctxs));
     req.start();
     req.wait();
     EXPECT_EQ(true, data_validate(ctxs));
@@ -193,7 +194,6 @@ UCC_TEST_P(test_scatter_0, single_persistent)
     int                       size     = team->procs.size();
     const int                 n_calls  = 3;
     UccCollCtxVec             ctxs;
-    GTEST_SKIP(); //scatter not implemented as stand alone in TL/UCP
 
     set_inplace(inplace);
     SET_MEM_TYPE(mem_type);
@@ -201,6 +201,7 @@ UCC_TEST_P(test_scatter_0, single_persistent)
 
     data_init(size, dtype, count, ctxs, true);
     UccReq req(team, ctxs);
+    CHECK_REQ_NOT_SUPPORTED_SKIP(req, data_fini(ctxs));
 
     for (auto i = 0; i < n_calls; i++) {
         req.start();
@@ -240,7 +241,6 @@ UCC_TEST_P(test_scatter_1, multiple_host)
     const gtest_ucc_inplace_t  inplace  = std::get<4>(GetParam());
     std::vector<UccReq>        reqs;
     std::vector<UccCollCtxVec> ctxs;
-    GTEST_SKIP(); //scatter not implemented as stand alone in TL/UCP
 
     for (int tid = 0; tid < UccJob::nStaticTeams; tid++) {
         UccTeam_h     team = UccJob::getStaticTeams()[tid];
@@ -258,7 +258,17 @@ UCC_TEST_P(test_scatter_1, multiple_host)
 
         data_init(size, dtype, count, ctx, false);
         reqs.push_back(UccReq(team, ctx));
+        if (reqs.back().status == UCC_ERR_NOT_SUPPORTED) {
+            /* TL/UCP has no scatter: skip teams spanning nodes */
+            reqs.pop_back();
+            data_fini(ctx);
+            continue;
+        }
+        ASSERT_EQ(UCC_OK, reqs.back().status);
         ctxs.push_back(ctx);
+    }
+    if (reqs.empty()) {
+        GTEST_SKIP();
     }
     UccReq::startall(reqs);
     UccReq::waitall(reqs);
