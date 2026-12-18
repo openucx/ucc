@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -194,11 +194,12 @@ static ucc_status_t ucc_cl_hier_allreduce_rab_frag_init(
     ucc_base_coll_args_t *coll_args, ucc_schedule_pipelined_t *sp,
     ucc_base_team_t *team, ucc_schedule_t **frag_p)
 {
-    int          n_frags = sp->super.n_tasks;
-    ucc_status_t status;
+    int                  n_frags = sp->super.n_tasks;
+    ucc_base_coll_args_t args;
+    ucc_status_t         status;
 
-    status = ucc_cl_hier_allreduce_rab_init_schedule(coll_args, team, frag_p,
-                                                     n_frags);
+    status = ucc_cl_hier_allreduce_rab_init_schedule(
+        ucc_cl_hier_frag_args(coll_args, sp, &args), team, frag_p, n_frags);
     return status;
 }
 

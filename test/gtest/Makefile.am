@@ -78,6 +78,7 @@ gtest_SOURCES =                           \
 	core/test_mc_reduce.cc                \
 	core/test_team.cc                     \
 	core/test_team_id_pool.cc             \
+	core/test_team_cache.cc               \
 	core/test_schedule.cc                 \
 	core/test_topo.cc                     \
 	core/test_service_coll.cc             \
@@ -100,6 +101,7 @@ gtest_SOURCES =                           \
 	coll/test_reduce_scatterv.cc          \
 	coll/test_scatter.cc                  \
 	coll/test_scatterv.cc                 \
+	coll/test_cl_hier_frags.cc            \
 	utils/test_string.cc                  \
 	utils/test_ep_map.cc                  \
 	utils/test_lock_free_queue.cc         \

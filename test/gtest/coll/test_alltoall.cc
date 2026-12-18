@@ -1,10 +1,14 @@
 /**
- * Copyright (c) 2021, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * See file LICENSE for terms.
  */
 
 #include "common/test_ucc.h"
 #include "utils/ucc_math.h"
+
+extern "C" {
+#include "schedule/ucc_schedule.h"
+}
 
 using Param_0 = std::tuple<int, ucc_datatype_t, ucc_memory_type_t, gtest_ucc_inplace_t, int>;
 using Param_1 = std::tuple<ucc_datatype_t, ucc_memory_type_t, gtest_ucc_inplace_t, int>;
@@ -287,6 +291,41 @@ INSTANTIATE_TEST_CASE_P(
         ::testing::Values(/*TEST_INPLACE,*/ TEST_NO_INPLACE),
         ::testing::Values(1,3)));
 
+/* In-place alltoall may leave src.info unset: bruck must decline before it
+   reads the src datatype (none of TL/UCP's alltoall algs runs in place) */
+UCC_TEST_F(test_alltoall, bruck_inplace_unset_src)
+{
+    const int                         n     = 4;
+    const size_t                      count = 8;
+    UccJob                            job(n, UccJob::UCC_JOB_CTX_GLOBAL,
+                                          {{"UCC_TLS", "ucp"},
+                                           {"UCC_TL_UCP_TUNE",
+                                            "alltoall:0-inf:@bruck:inf"}});
+    UccTeam_h                         team = job.create_team(n);
+    std::vector<std::vector<int32_t>> buf(n);
+    ucc_coll_args_t                   args;
+    ucc_coll_req_h                    req;
+
+    for (int r = 0; r < n; r++) {
+        buf[r].assign(count * n, r);
+        memset(&args, 0, sizeof(args));
+        args.coll_type         = UCC_COLL_TYPE_ALLTOALL;
+        args.mask              = UCC_COLL_ARGS_FIELD_FLAGS;
+        args.flags             = UCC_COLL_ARGS_FLAG_IN_PLACE;
+        /* garbage a caller may leave: a generic dt at an unmapped address */
+        args.src.info.count    = SIZE_MAX;
+        args.src.info.datatype = (ucc_datatype_t)0xdead0000 |
+                                 UCC_DATATYPE_GENERIC;
+        args.dst.info.buffer   = buf[r].data();
+        args.dst.info.count    = count * n;
+        args.dst.info.datatype = UCC_DT_INT32;
+        args.dst.info.mem_type = UCC_MEMORY_TYPE_HOST;
+        EXPECT_EQ(UCC_ERR_NOT_SUPPORTED,
+                  ucc_collective_init(&args, &req, team->procs[r].team))
+            << "rank " << r;
+    }
+}
+
 class test_alltoall_1 : public test_alltoall,
         public ::testing::WithParamInterface<Param_1> {};
 
@@ -332,3 +371,85 @@ INSTANTIATE_TEST_CASE_P(
 #endif
         ::testing::Values(/*TEST_INPLACE,*/ TEST_NO_INPLACE),
         ::testing::Values(1,3,8192))); // count
+
+static int a2a_fail_progress_calls;
+
+/* Fails the task at its second progress call, after its post returned */
+static void a2a_fail_progress(ucc_coll_task_t *task)
+{
+    if (a2a_fail_progress_calls++ > 0) {
+        task->status = UCC_ERR_NO_MESSAGE;
+    }
+}
+
+/* Onesided alltoall: a rank whose alltoall fails still runs the trailing
+   barrier, so it completes (with the error) only after its peers stop
+   writing into its buffers */
+UCC_TEST_F(test_alltoall, onesided_error_barrier)
+{
+    const int                   n     = 4;
+    const size_t                count = 8;
+    UccJob                     *job   = new UccJob(
+        n, UccJob::UCC_JOB_CTX_GLOBAL_ONESIDED,
+        {{"UCC_TL_UCP_TUNE", "alltoall:0-inf:@onesided:inf"}});
+    std::vector<int>            ranks = {0, 1, 2, 3};
+    UccTeam_h                   team  = job->create_team(ranks, true, true,
+                                                         true);
+    std::vector<ucc_coll_req_h> reqs(n);
+    std::vector<ucc_status_t>   st(n, UCC_INPROGRESS);
+    UccCollCtxVec               ctxs;
+    ucc_schedule_t             *s;
+    int                         pending;
+
+    set_inplace(TEST_NO_INPLACE);
+    data_init(n, UCC_DT_INT32, count, ctxs, team, false);
+    for (int r = 0; r < n; r++) {
+        ASSERT_EQ(UCC_OK, ucc_collective_init(ctxs[r]->args, &reqs[r],
+                                              team->procs[r].team));
+        s = ucc_derived_of(reqs[r], ucc_schedule_t);
+        ASSERT_TRUE(s->super.flags & UCC_COLL_TASK_FLAG_IS_SCHEDULE);
+        ASSERT_EQ(2u, s->n_tasks);
+        EXPECT_TRUE(s->tasks[1]->flags & UCC_COLL_TASK_FLAG_RUN_ON_ERROR)
+            << "rank " << r << ": the barrier must run on error";
+    }
+    /* rank 0's alltoall fails in progress, before any put */
+    a2a_fail_progress_calls = 0;
+    s                       = ucc_derived_of(reqs[0], ucc_schedule_t);
+    s->tasks[0]->progress   = a2a_fail_progress;
+    /* peers post later, so their puts and barrier come after rank 0 failed */
+    ASSERT_EQ(UCC_OK, ucc_collective_post(reqs[0]));
+    for (int i = 0; i < 1000; i++) {
+        ucc_context_progress(team->procs[0].p->ctx_h);
+    }
+    EXPECT_EQ(UCC_INPROGRESS, ucc_collective_test(reqs[0]))
+        << "rank 0 completed before its peers joined the barrier";
+    for (int r = 1; r < n; r++) {
+        ASSERT_EQ(UCC_OK, ucc_collective_post(reqs[r]));
+    }
+    pending = n;
+    for (int i = 0; i < 100000 && pending; i++) {
+        pending = 0;
+        for (int r = 0; r < n; r++) {
+            ucc_context_progress(team->procs[r].p->ctx_h);
+            if (st[r] == UCC_INPROGRESS) {
+                st[r] = ucc_collective_test(reqs[r]);
+            }
+            pending += (st[r] == UCC_INPROGRESS);
+        }
+    }
+    if (pending) {
+        /* peers wait in the barrier rank 0 never joined: leak the job */
+        new UccTeam_h(team);
+        FAIL() << pending << " ranks never complete";
+    }
+    EXPECT_EQ(UCC_ERR_NO_MESSAGE, st[0]);
+    for (int r = 1; r < n; r++) {
+        EXPECT_EQ(UCC_OK, st[r]) << "rank " << r;
+    }
+    for (int r = 0; r < n; r++) {
+        EXPECT_EQ(UCC_OK, ucc_collective_finalize(reqs[r]));
+    }
+    data_fini_onesided(ctxs);
+    team.reset();
+    delete job;
+}

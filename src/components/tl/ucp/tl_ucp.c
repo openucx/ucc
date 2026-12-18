@@ -371,6 +371,9 @@ void         ucc_tl_ucp_service_update_id(ucc_base_team_t *team, uint16_t id);
 ucc_status_t ucc_tl_ucp_team_get_scores(ucc_base_team_t   *tl_team,
                                         ucc_coll_score_t **score);
 
+ucc_status_t ucc_tl_ucp_team_get_attr(const ucc_base_team_t *tl_team,
+                                      ucc_base_team_attr_t  *attr);
+
 UCC_TL_IFACE_DECLARE(ucp, UCP);
 
 ucs_memory_type_t ucc_memtype_to_ucs[UCC_MEMORY_TYPE_LAST + 1] = {

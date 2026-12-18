@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -58,4 +58,8 @@ ucc_status_t ucc_cl_basic_coll_init(ucc_base_coll_args_t *coll_args,
 
 ucc_status_t ucc_cl_basic_team_get_scores(ucc_base_team_t   *cl_team,
                                           ucc_coll_score_t **score);
+
+ucc_status_t ucc_cl_basic_team_get_attr(const ucc_base_team_t *cl_team,
+                                        ucc_base_team_attr_t  *attr);
+
 UCC_CL_IFACE_DECLARE(basic, BASIC);

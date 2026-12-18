@@ -1,6 +1,6 @@
 
 ARG ARCH='x86_64'
-ARG BASE_IMAGE=harbor.mellanox.com/hpcx/${ARCH}/ubuntu24.04/base
+ARG BASE_IMAGE=il.artifactory.nvidia.com/sw-nbu-swx-hpcx-docker-local/${ARCH}/ubuntu24.04/base
 
 FROM ${BASE_IMAGE}
 

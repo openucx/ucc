@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * Copyright (c) Facebook, Inc. and its affiliates. 2021.
  *
  * See file LICENSE for terms.
@@ -85,8 +85,10 @@ ucc_status_t ucc_tl_nccl_team_destroy(ucc_base_team_t *tl_team)
         team->stream = NULL;
     }
     if (team->nccl_comm) {
-        if (team->comm_state == TL_NCCL_COMM_STATE_ERROR) {
+        if (team->comm_state == TL_NCCL_COMM_STATE_ERROR ||
+            team->comm_state == TL_NCCL_COMM_STATE_FAILED) {
             ncclCommAbort(team->nccl_comm);
+            team->nccl_comm = NULL;
         } else {
 #if NCCL_USE_NON_BLOCKING
             ncclCommFinalize(team->nccl_comm);
@@ -97,16 +99,19 @@ check_finalize:
                          st != ncclSuccess ? st : nccl_status,
                 ncclGetErrorString(st != ncclSuccess ? st : nccl_status));
                 ncclCommAbort(team->nccl_comm);
+                team->nccl_comm = NULL;
                 return UCC_ERR_NO_MESSAGE;
             } else if (nccl_status == ncclInProgress) {
                 team->comm_state = TL_NCCL_COMM_STATE_DESTROY_COMM;
                 return UCC_INPROGRESS;
             } else {
                 ncclCommDestroy(team->nccl_comm);
+                team->nccl_comm = NULL;
             }
             team->comm_state = UCC_OK;
 #else
             ncclCommDestroy(team->nccl_comm);
+            team->nccl_comm = NULL;
 #endif
         }
     }
@@ -128,7 +133,8 @@ ucc_status_t ucc_tl_nccl_comm_init(ucc_tl_nccl_team_t *team)
 
     if (team->comm_state == TL_NCCL_COMM_STATE_READY) {
         return UCC_OK;
-    } else if (team->comm_state == TL_NCCL_COMM_STATE_ERROR) {
+    } else if (team->comm_state == TL_NCCL_COMM_STATE_ERROR ||
+               team->comm_state == TL_NCCL_COMM_STATE_FAILED) {
         return UCC_ERR_NOT_SUPPORTED;
     } else if (team->comm_state == TL_NCCL_COMM_STATE_INIT_COMM) {
 #if NCCL_USE_NON_BLOCKING
@@ -297,6 +303,18 @@ ucc_status_t ucc_tl_nccl_coll_init(ucc_base_coll_args_t *coll_args,
 free_task:
     ucc_tl_nccl_free_task(task);
     return status;
+}
+
+ucc_status_t ucc_tl_nccl_team_get_attr(const ucc_base_team_t *tl_team,
+                                       ucc_base_team_attr_t  *attr)
+{
+    const ucc_tl_nccl_team_t *team =
+        ucc_derived_of(tl_team, ucc_tl_nccl_team_t);
+
+    /* A communicator that failed in use would be handed back by a create */
+    attr->cache_caps = (team->comm_state == TL_NCCL_COMM_STATE_FAILED)
+                           ? 0 : UCC_TEAM_CACHE_CAP_DORMANT;
+    return UCC_OK;
 }
 
 ucc_status_t ucc_tl_nccl_team_get_scores(ucc_base_team_t   *tl_team,

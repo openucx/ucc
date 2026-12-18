@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * See file LICENSE for terms.
  */
 #include "common/test_ucc.h"
@@ -120,4 +120,25 @@ UCC_TEST_F(test_team, team_get_attr)
     }
     /* shuffle vector so that teams are destroyed in different order */
     std::shuffle(teams.begin(), teams.end(), std::default_random_engine());
+}
+
+/* A post that fails after the team is allocated returns no handle */
+UCC_TEST_F(test_team, team_create_post_failure_returns_no_handle)
+{
+    UccJob            job(1, UccJob::UCC_JOB_CTX_LOCAL);
+    ucc_context_h     ctx_h = job.procs[0]->ctx_h;
+    ucc_team_h        team  = (ucc_team_h)(uintptr_t)1;
+    ucc_team_params_t params;
+
+    ASSERT_EQ(nullptr, ((ucc_context_t *)ctx_h)->service_team);
+    /* Two members and neither a team OOB nor a context service team */
+    params.mask      = UCC_TEAM_PARAM_FIELD_TEAM_SIZE |
+                       UCC_TEAM_PARAM_FIELD_EP | UCC_TEAM_PARAM_FIELD_EP_RANGE;
+    params.team_size = 2;
+    params.ep        = 0;
+    params.ep_range  = UCC_COLLECTIVE_EP_RANGE_CONTIG;
+
+    EXPECT_EQ(UCC_ERR_NO_RESOURCE,
+              ucc_team_create_post(&ctx_h, 1, &params, &team));
+    EXPECT_EQ(nullptr, team);
 }

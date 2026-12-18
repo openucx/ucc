@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -166,6 +166,15 @@ ucc_status_t ucc_cl_basic_team_create_test(ucc_base_team_t *cl_team)
         ucc_coll_score_set(team->score, UCC_CL_BASIC_DEFAULT_SCORE);
     }
     return status;
+}
+
+ucc_status_t ucc_cl_basic_team_get_attr(const ucc_base_team_t *cl_team,
+                                        ucc_base_team_attr_t  *attr)
+{
+    const ucc_cl_basic_team_t *team =
+        ucc_derived_of(cl_team, ucc_cl_basic_team_t);
+
+    return ucc_tl_teams_get_attr(team->tl_teams, team->n_tl_teams, attr);
 }
 
 ucc_status_t ucc_cl_basic_team_get_scores(ucc_base_team_t   *cl_team,

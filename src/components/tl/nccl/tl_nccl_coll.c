@@ -217,7 +217,10 @@ ucc_status_t ucc_tl_nccl_coll_finalize(ucc_coll_task_t *coll_task)
     ucc_tl_nccl_team_t *team   = TASK_TEAM(task);
     ucc_status_t        status = UCC_OK;
 
-    if (ucc_unlikely(task->super.super.status != UCC_OK)) {
+    if (ucc_unlikely(task->super.super.status < 0)) {
+        team->comm_state = TL_NCCL_COMM_STATE_FAILED;
+    } else if (ucc_unlikely(task->super.super.status != UCC_OK) &&
+               (team->comm_state != TL_NCCL_COMM_STATE_FAILED)) {
         team->comm_state = TL_NCCL_COMM_STATE_ERROR;
     }
     tl_debug(UCC_TASK_LIB(task), "finalizing coll task %p", task);

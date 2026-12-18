@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2021-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2021-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -12,6 +12,7 @@
 #include "components/cl/ucc_cl.h"
 #include "utils/ucc_malloc.h"
 #include "utils/ucc_log.h"
+#include "utils/ucc_atomic.h"
 #include "utils/ucc_coll_utils.h"
 #include "utils/ucc_time.h"
 #include "utils/profile/ucc_profile_core.h"
@@ -44,14 +45,27 @@
 
 #if ENABLE_DEBUG == 1
 static ucc_status_t ucc_check_coll_args(const ucc_coll_args_t *coll_args,
-                                        ucc_rank_t rank)
+                                        ucc_rank_t rank, ucc_rank_t size)
 {
     switch (coll_args->coll_type) {
     case UCC_COLL_TYPE_ALLREDUCE:
+        if (!UCC_IS_INPLACE(*coll_args)) {
+            UCC_BUFFER_INFO_CHECK_DATATYPE(coll_args->src.info,
+                                           coll_args->dst.info);
+        }
+        break;
     case UCC_COLL_TYPE_REDUCE_SCATTER:
         if (!UCC_IS_INPLACE(*coll_args)) {
             UCC_BUFFER_INFO_CHECK_DATATYPE(coll_args->src.info,
                                            coll_args->dst.info);
+            if (coll_args->src.info.count !=
+                coll_args->dst.info.count * size) {
+                ucc_error("reduce_scatter: src count %zu must equal dst "
+                          "count %zu times team size %u",
+                          (size_t)coll_args->src.info.count,
+                          (size_t)coll_args->dst.info.count, size);
+                return UCC_ERR_INVALID_PARAM;
+            }
         }
         break;
     case UCC_COLL_TYPE_REDUCE:
@@ -219,7 +233,7 @@ UCC_CORE_PROFILE_FUNC(ucc_status_t, ucc_collective_init,
         return status;
     }
 
-    status = ucc_check_coll_args(coll_args, team->rank);
+    status = ucc_check_coll_args(coll_args, team->rank, team->size);
     if (ucc_unlikely(status != UCC_OK)) {
         ucc_error("collective arguments check failed");
         return status;
@@ -328,6 +342,9 @@ UCC_CORE_PROFILE_FUNC(ucc_status_t, ucc_collective_init,
 
 print_trace:
     *request = &task->super;
+    if (ucc_unlikely(UCC_IS_PERSISTENT(task->bargs.args))) {
+        ucc_atomic_add32(&team->persistent_coll_count, 1);
+    }
     if (ucc_unlikely(ucc_global_config.coll_trace.log_level >=
                      UCC_LOG_LEVEL_DIAG)) {
         char coll_str[256];
@@ -395,9 +412,8 @@ UCC_CORE_PROFILE_FUNC(ucc_status_t, ucc_collective_post, (request),
     }
 
     if (task->bargs.asymmetric_save_info.scratch != NULL &&
-        (task->bargs.args.coll_type == UCC_COLL_TYPE_SCATTER ||
-         task->bargs.args.coll_type == UCC_COLL_TYPE_SCATTERV)) {
-        status = ucc_copy_asymmetric_buffer(task);
+        task->bargs.asymmetric_save_info.copy_in) {
+        status = ucc_copy_asymmetric_buffer(task, 1);
         if (status != UCC_OK) {
             ucc_error("failure copying in asymmetric buffer: %s",
                         ucc_status_string(status));
@@ -478,6 +494,11 @@ ucc_status_t ucc_collective_finalize_internal(ucc_coll_task_t *task)
         if (ucc_unlikely(st != UCC_OK)) {
             ucc_error("executor finalize error: %s", ucc_status_string(st));
         }
+    }
+    if (ucc_unlikely(UCC_IS_PERSISTENT(task->bargs.args)) &&
+        task->bargs.team != NULL) {
+        ucc_assert(task->bargs.team->persistent_coll_count > 0);
+        ucc_atomic_sub32(&task->bargs.team->persistent_coll_count, 1);
     }
     return task->finalize(task);
 }

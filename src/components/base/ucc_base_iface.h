@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2024, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -173,6 +173,14 @@ typedef struct ucc_base_team {
 typedef ucc_status_t (*ucc_get_coll_scores_fn_t)(ucc_base_team_t *team,
                                                  ucc_coll_score_t **score);
 
+typedef enum {
+    UCC_TEAM_CACHE_CAP_DORMANT = UCC_BIT(0) /* may be kept after destroy */
+} ucc_base_team_cache_cap_t;
+
+typedef struct ucc_base_team_attr {
+    uint32_t cache_caps; /* bitmask of ucc_base_team_cache_cap_t flags */
+} ucc_base_team_attr_t;
+
 typedef struct ucc_base_team_iface {
     ucc_status_t (*create_post)(ucc_base_context_t *context,
                                 const ucc_base_team_params_t *params,
@@ -180,6 +188,8 @@ typedef struct ucc_base_team_iface {
     ucc_status_t (*create_test)(ucc_base_team_t *team);
     ucc_status_t (*destroy)(ucc_base_team_t *team);
     ucc_get_coll_scores_fn_t get_scores;
+    ucc_status_t (*get_attr)(const ucc_base_team_t *team,
+                             ucc_base_team_attr_t  *attr);
 } ucc_base_team_iface_t;
 
 enum {
@@ -189,10 +199,11 @@ enum {
 };
 
 typedef struct ucc_buffer_info_asymmetric_memtype {
-    union {
-        ucc_coll_buffer_info_t      info;
-        ucc_coll_buffer_info_v_t    info_v;
-    } old_asymmetric_buffer;
+    void                   *old_buffer;   /* user buffer replaced by scratch */
+    ucc_memory_type_t       old_mem_type;
+    size_t                  size;         /* bytes to copy, = scratch size */
+    uint8_t                 copy_in;      /* user buffer -> scratch on post */
+    uint8_t                 copy_out;     /* scratch -> user buffer on done */
     ucc_mc_buffer_header_t *scratch;
 } ucc_buffer_info_asymmetric_memtype_t;
 
@@ -264,6 +275,7 @@ typedef struct ucc_base_coll_alg_info {
         .super.team.create_test = ucc_##_f##_name##_team_create_test,          \
         .super.team.destroy     = ucc_##_f##_name##_team_destroy,              \
         .super.team.get_scores  = ucc_##_f##_name##_team_get_scores,           \
+        .super.team.get_attr    = ucc_##_f##_name##_team_get_attr,             \
         .super.coll.init        = ucc_##_f##_name##_coll_init,                 \
         .super.alg_info         = {NULL}};                                     \
     UCC_CONFIG_REGISTER_TABLE_ENTRY(&ucc_##_f##_name.super._f##lib_config,     \

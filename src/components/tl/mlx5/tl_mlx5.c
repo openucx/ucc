@@ -262,6 +262,9 @@ ucc_status_t ucc_tl_mlx5_coll_init(ucc_base_coll_args_t *coll_args,
 ucc_status_t ucc_tl_mlx5_team_get_scores(ucc_base_team_t *  tl_team,
                                          ucc_coll_score_t **score);
 
+ucc_status_t ucc_tl_mlx5_team_get_attr(const ucc_base_team_t *tl_team,
+                                       ucc_base_team_attr_t  *attr);
+
 UCC_TL_IFACE_DECLARE(mlx5, MLX5);
 
 ucc_status_t ucc_tl_mlx5_context_create_epilog(ucc_base_context_t *context);

@@ -119,6 +119,14 @@ ucc_status_t ucc_cl_doca_urom_team_create_test(ucc_base_team_t *cl_team)
     return UCC_OK;
 }
 
+//NOLINTNEXTLINE cl_team is not used
+ucc_status_t ucc_cl_doca_urom_team_get_attr(const ucc_base_team_t *cl_team,
+                                            ucc_base_team_attr_t  *attr)
+{
+    attr->cache_caps = 0; /* not tried with the team cache */
+    return UCC_OK;
+}
+
 ucc_status_t ucc_cl_doca_urom_team_get_scores(ucc_base_team_t   *cl_team,
                                           ucc_coll_score_t **score)
 {

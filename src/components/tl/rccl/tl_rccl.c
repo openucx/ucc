@@ -76,6 +76,9 @@ ucc_status_t ucc_tl_rccl_coll_init(ucc_base_coll_args_t *coll_args,
 
 ucc_status_t ucc_tl_rccl_team_get_scores(ucc_base_team_t   *tl_team,
                                          ucc_coll_score_t **score_p);
+
+ucc_status_t ucc_tl_rccl_team_get_attr(const ucc_base_team_t *tl_team,
+                                       ucc_base_team_attr_t  *attr);
 UCC_TL_IFACE_DECLARE(rccl, RCCL);
 
 __attribute__((constructor)) static void tl_rccl_iface_init(void)

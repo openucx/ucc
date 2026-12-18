@@ -3,9 +3,9 @@ job: "ucc"
 
 step_allow_single_selector: true
 
-registry_host: "harbor.mellanox.com"
-registry_path: "/torch-ucc"
-registry_auth: "05d98651-e11c-4a57-9cc6-52df79014b89"
+registry_host: "il.artifactory.nvidia.com"
+registry_path: "/sw-nbu-swx-ucc-docker-local"
+registry_auth: "svcnbu-swx-hpcx-il-artifactory-token"
 
 volumes:
   - { mountPath: "/home/swx-jenkins", hostPath: "/labhome/swx-jenkins" }

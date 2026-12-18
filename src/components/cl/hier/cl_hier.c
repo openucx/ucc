@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2020-2025, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  *
  * See file LICENSE for terms.
  */
@@ -114,6 +114,9 @@ ucc_status_t ucc_cl_hier_team_destroy(ucc_base_team_t *cl_team);
 
 ucc_status_t ucc_cl_hier_team_get_scores(ucc_base_team_t   *cl_team,
                                          ucc_coll_score_t **score);
+
+ucc_status_t ucc_cl_hier_team_get_attr(const ucc_base_team_t *cl_team,
+                                       ucc_base_team_attr_t  *attr);
 UCC_CL_IFACE_DECLARE(hier, HIER);
 
 __attribute__((constructor)) static void cl_hier_iface_init(void)
@@ -128,4 +131,6 @@ __attribute__((constructor)) static void cl_hier_iface_init(void)
         ucc_cl_hier_bcast_algs;
     ucc_cl_hier.super.alg_info[ucc_ilog2(UCC_COLL_TYPE_ALLGATHERV)] =
         ucc_cl_hier_allgatherv_algs;
+    ucc_cl_hier.super.alg_info[ucc_ilog2(UCC_COLL_TYPE_ALLGATHER)] =
+        ucc_cl_hier_allgather_algs;
 }

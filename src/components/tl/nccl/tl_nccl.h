@@ -52,6 +52,7 @@ enum {
     TL_NCCL_COMM_STATE_INIT_COMM,
     TL_NCCL_COMM_STATE_DESTROY_COMM,
     TL_NCCL_COMM_STATE_READY,
+    TL_NCCL_COMM_STATE_FAILED, /* a posted collective failed */
 };
 
 typedef struct ucc_tl_nccl_iface {
