@@ -162,9 +162,12 @@ ucc_status_t ucc_pt_benchmark::run_bench() noexcept
                           free_coll, st);
         }
 
-        comm->allreduce(&time, &time_min, 1, UCC_OP_MIN, UCC_DT_FLOAT64);
-        comm->allreduce(&time, &time_max, 1, UCC_OP_MAX, UCC_DT_FLOAT64);
-        comm->allreduce(&time, &time_avg, 1, UCC_OP_SUM, UCC_DT_FLOAT64);
+        UCCCHECK_GOTO(comm->allreduce(&time, &time_min, 1, UCC_OP_MIN,
+                                      UCC_DT_FLOAT64), free_coll, st);
+        UCCCHECK_GOTO(comm->allreduce(&time, &time_max, 1, UCC_OP_MAX,
+                                      UCC_DT_FLOAT64), free_coll, st);
+        UCCCHECK_GOTO(comm->allreduce(&time, &time_avg, 1, UCC_OP_SUM,
+                                      UCC_DT_FLOAT64), free_coll, st);
         time_avg /= comm->get_size();
         total_time += time_max;
 

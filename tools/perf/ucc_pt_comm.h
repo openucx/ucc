@@ -26,6 +26,7 @@ class ucc_pt_comm {
     ucc_pt_bootstrap *bootstrap;
     void set_gpu_device();
     void *onesided_buf;
+    ucc_status_t run_service_coll(ucc_coll_args_t *args);
 public:
     ucc_pt_comm(ucc_pt_comm_config config);
     int get_rank();
