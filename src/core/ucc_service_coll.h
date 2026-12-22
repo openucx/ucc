@@ -48,6 +48,10 @@ ucc_status_t ucc_internal_oob_init(ucc_team_t *team, ucc_subset_t subset,
 
 void ucc_internal_oob_finalize(ucc_team_oob_coll_t *oob);
 
+ucc_status_t ucc_collective_init_internal(
+    ucc_coll_args_t *args, ucc_coll_req_h *request, ucc_team_h team,
+    uint64_t base_mask);
+
 ucc_status_t ucc_collective_finalize_internal(ucc_coll_task_t *task);
 
 /**

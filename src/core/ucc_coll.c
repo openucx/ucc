@@ -187,13 +187,27 @@ UCC_CORE_PROFILE_FUNC(ucc_status_t, ucc_collective_init,
                       (coll_args, request, team), ucc_coll_args_t *coll_args,
                       ucc_coll_req_h *request, ucc_team_h team)
 {
-    ucc_base_coll_args_t      op_args = {0};
+    return ucc_collective_init_internal(coll_args, request, team, 0);
+}
+
+ucc_status_t ucc_collective_init_internal(
+    ucc_coll_args_t *coll_args, ucc_coll_req_h *request, ucc_team_h team,
+    uint64_t base_mask)
+{
+    ucc_base_coll_args_t      op_args = {.mask = base_mask};
     ucc_coll_task_t          *task;
     ucc_status_t              status;
     ucc_ee_executor_params_t  params;
     ucc_memory_type_t         coll_mem_type;
     ucc_ee_type_t             coll_ee_type;
     size_t                    coll_size;
+
+    if ((base_mask & UCC_BASE_CARGS_INTERNAL_TAG) &&
+        (!UCC_COLL_ARGS_ACTIVE_SET(coll_args) ||
+         (coll_args->mask & UCC_COLL_ARGS_FIELD_TAG) ||
+         coll_args->tag >= UCC_BASE_INTERNAL_TAG_COUNT)) {
+        return UCC_ERR_INVALID_PARAM;
+    }
 
     if (ucc_unlikely(team->state != UCC_TEAM_ACTIVE)) {
         ucc_error("team %p is used before team create is completed", team);

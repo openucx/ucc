@@ -85,6 +85,7 @@ UCC_CLASS_INIT_FUNC(ucc_tl_mlx5_team_t, ucc_base_context_t *tl_context,
         if (UCC_OK != status) {
             tl_warn(tl_context->lib, "mcast team init failed");
         } else {
+            ucc_list_head_init(&self->mcast->mcast_comm->flush.link);
             self->local_mcast_team_ready = 1;
         }
     }
@@ -105,8 +106,12 @@ UCC_CLASS_CLEANUP_FUNC(ucc_tl_mlx5_team_t)
         ucc_tl_mlx5_alltoall_cleanup(self);
     }
     ucc_tl_mlx5_topo_cleanup(self);
-    if (self->mcast_state != TL_MLX5_TEAM_STATE_MCAST_NOT_AVAILABLE) {
-        ucc_tl_mlx5_clean_mcast_comm(self->mcast->mcast_comm);
+    if (self->local_mcast_team_ready &&
+        self->mcast_state != TL_MLX5_TEAM_STATE_MCAST_NOT_AVAILABLE) {
+        ucc_tl_mlx5_mcast_coll_comm_t *comm = self->mcast->mcast_comm;
+
+        ucc_list_del(&comm->flush.link);
+        ucc_tl_mlx5_clean_mcast_comm(comm);
     }
 }
 
@@ -153,6 +158,14 @@ static inline ucc_status_t ucc_tl_mlx5_alltoall_team_test(ucc_base_team_t *team)
                  "unknown state during a2a team: %p create", tl_team);
         return UCC_ERR_NO_RESOURCE;
     }
+}
+
+static ucc_status_t ucc_tl_mlx5_mcast_flush(ucc_team_flush_t *flush)
+{
+    ucc_tl_mlx5_mcast_coll_comm_t *comm = ucc_container_of(
+        flush, ucc_tl_mlx5_mcast_coll_comm_t, flush);
+
+    return ucc_tl_mlx5_mcast_reliable(comm);
 }
 
 ucc_status_t ucc_tl_mlx5_team_create_test(ucc_base_team_t *team)
@@ -230,6 +243,10 @@ ucc_status_t ucc_tl_mlx5_team_create_test(ucc_base_team_t *team)
                     ucc_tl_mlx5_clean_mcast_comm(tl_team->mcast->mcast_comm);
                 }
                 tl_team->mcast_state = TL_MLX5_TEAM_STATE_MCAST_NOT_AVAILABLE;
+            } else if (ctx->mcast.mcast_bcast_enabled) {
+                comm                 = tl_team->mcast->mcast_comm;
+                comm->flush.progress = ucc_tl_mlx5_mcast_flush;
+                ucc_list_add_tail(&core_team->flush_list, &comm->flush.link);
             }
 
             tl_debug(team->context->lib, "team %p: MCAST component is %s ALLTOALL component is %s",

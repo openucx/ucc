@@ -102,6 +102,13 @@ static inline ucc_tl_ucp_task_t *ucc_tl_ucp_init_task(ucc_base_coll_args_t *coll
     if (UCC_COLL_ARGS_ACTIVE_SET(&coll_args->args)) {
         task->tagged.tag = (coll_args->args.mask & UCC_COLL_ARGS_FIELD_TAG)
             ? coll_args->args.tag : UCC_TL_UCP_ACTIVE_SET_TAG;
+        if (coll_args->mask & UCC_BASE_CARGS_INTERNAL_TAG) {
+            UCC_STATIC_ASSERT(
+                UCC_TL_UCP_ACTIVE_SET_TAG + UCC_BASE_INTERNAL_TAG_COUNT <=
+                UCC_TL_UCP_MAX_TAG);
+            task->tagged.tag = UCC_TL_UCP_ACTIVE_SET_TAG + 1 +
+                               coll_args->args.tag;
+        }
         task->flags        |= UCC_TL_UCP_TASK_FLAG_SUBSET;
         task->subset.map    = ucc_active_set_to_ep_map(&coll_args->args);
         task->subset.myrank =

@@ -247,6 +247,7 @@ static ucc_team_t *ucc_team_alloc_shell(
         memset(&team->cache_identity, 0, sizeof(team->cache_identity));
         team->cache_pending_insert = 0;
     }
+    ucc_list_head_init(&team->flush_list);
     ucc_list_head_init(&team->cache_link);
     ucc_list_head_init(&team->bucket_link);
     team->cache_state = UCC_TEAM_CACHE_STATE_NONE;
@@ -851,6 +852,9 @@ ucc_status_t ucc_team_destroy_single(ucc_team_h team, unsigned flags)
 ucc_status_t ucc_team_destroy(ucc_team_h team)
 {
     ucc_team_cache_t *cache;
+    ucc_team_flush_t *flush;
+    ucc_status_t      status;
+    int               pending = 0;
     uint64_t          hash;
 
     if (NULL == team) {
@@ -873,6 +877,20 @@ ucc_status_t ucc_team_destroy(ucc_team_h team)
 
     /* we don't support multiple contexts per team yet */
     ucc_assert(team->num_contexts == 1);
+
+    /* Drain all subgroups while the parent transports are still usable.
+     * A cached team must also release its receives before its id is reused. */
+    ucc_list_for_each (flush, &team->flush_list, link) {
+        status = flush->progress(flush);
+        if (status < 0) {
+            return status;
+        }
+        pending |= (status == UCC_INPROGRESS);
+    }
+    if (pending) {
+        ucc_context_progress(team->contexts[0]);
+        return UCC_INPROGRESS;
+    }
 
     if (team->cache_state != UCC_TEAM_CACHE_STATE_LIVE) {
         return ucc_team_destroy_single(team, 0);
