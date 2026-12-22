@@ -92,7 +92,9 @@ ucc_pt_coll_alltoall::ucc_pt_coll_alltoall(ucc_datatype_t dt,
                       exit, st);
 
         // Synchronize memh size across all ranks to ensure consistent buffer allocation
-        comm->allreduce(&dst_memh_size, &dst_memh_size_max, 1, UCC_OP_MAX, UCC_DT_UINT64);
+        UCCCHECK_GOTO(comm->allreduce(&dst_memh_size, &dst_memh_size_max, 1,
+                                      UCC_OP_MAX, UCC_DT_UINT64),
+                      exit, st);
 
         dst_memh_global = new ucc_mem_map_mem_h[comm->get_size()];
         for (int i = 0; i < comm->get_size(); i++) {
@@ -101,7 +103,8 @@ ucc_pt_coll_alltoall::ucc_pt_coll_alltoall(ucc_datatype_t dt,
                 memcpy(dst_memh_global[i], dst_memh, dst_memh_size);
             }
 
-            comm->bcast(dst_memh_global[i], dst_memh_size_max, i);
+            UCCCHECK_GOTO(comm->bcast(dst_memh_global[i], dst_memh_size_max, i),
+                          exit, st);
         }
         for (int i = 0; i < comm->get_size(); i++) {
             ucc_mem_map(ctx, UCC_MEM_MAP_MODE_IMPORT, &mem_map_params, &dst_memh_size_max,
@@ -119,7 +122,9 @@ ucc_pt_coll_alltoall::ucc_pt_coll_alltoall(ucc_datatype_t dt,
                                       &mem_map_params, &src_memh_size, &src_memh),
                           exit, st);
             // Synchronize memh size across all ranks to ensure consistent buffer allocation
-            comm->allreduce(&src_memh_size, &src_memh_size_max, 1, UCC_OP_MAX, UCC_DT_UINT64);
+            UCCCHECK_GOTO(comm->allreduce(&src_memh_size, &src_memh_size_max,
+                                          1, UCC_OP_MAX, UCC_DT_UINT64),
+                          exit, st);
 
             src_memh_global = new ucc_mem_map_mem_h[comm->get_size()];
             for (int i = 0; i < comm->get_size(); i++) {
@@ -127,7 +132,9 @@ ucc_pt_coll_alltoall::ucc_pt_coll_alltoall(ucc_datatype_t dt,
                 if (i == comm->get_rank()) {
                     memcpy(src_memh_global[i], src_memh, src_memh_size);
                 }
-                comm->bcast(src_memh_global[i], src_memh_size_max, i);
+                UCCCHECK_GOTO(comm->bcast(src_memh_global[i],
+                                          src_memh_size_max, i),
+                              exit, st);
             }
             for (int i = 0; i < comm->get_size(); i++) {
                 ucc_mem_map(ctx, UCC_MEM_MAP_MODE_IMPORT, &mem_map_params, &src_memh_size_max,
