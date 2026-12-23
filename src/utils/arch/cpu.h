@@ -4,6 +4,7 @@
  * Copyright (C) Shanghai Zhaoxin Semiconductor Co., Ltd. 2020. ALL RIGHTS RESERVED.
  * Copyright (C) Rivos Inc. 2023
  * Copyright (C) 2026,      Fujitsu Limited. ALL RIGHTS RESERVED.
+ * Copyright (C) Yuhao Zhang <xinmu@xinmu.moe>, 2026.
  *
  * See file LICENSE for terms.
  */
@@ -40,6 +41,7 @@ typedef enum ucc_cpu_model {
     UCC_CPU_MODEL_NVIDIA_VERA,
     UCC_CPU_MODEL_FUJITSU_A64FX,
     UCC_CPU_MODEL_FUJITSU_MONAKA,
+    UCC_CPU_MODEL_LOONGARCH64,
     UCC_CPU_MODEL_LAST
 } ucc_cpu_model_t;
 
@@ -54,6 +56,7 @@ typedef enum ucc_cpu_vendor {
     UCC_CPU_VENDOR_FUJITSU_ARM,
     UCC_CPU_VENDOR_ZHAOXIN,
     UCC_CPU_VENDOR_NVIDIA,
+    UCC_CPU_VENDOR_GENERIC_LOONGARCH64,
     UCC_CPU_VENDOR_LAST
 } ucc_cpu_vendor_t;
 
@@ -129,6 +132,8 @@ static inline ucc_cpu_model_t ucc_get_model_from_str(const char *m_name)
 #  include "aarch64/cpu.h"
 #elif defined(__riscv) && (__riscv_xlen == 64)
 #  include "riscv64/cpu.h"
+#elif defined(__loongarch_lp64)
+#  include "loongarch64/cpu.h"
 #else
 #  error "Unsupported architecture"
 #endif

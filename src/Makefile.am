@@ -63,6 +63,7 @@ noinst_HEADERS =                       \
 	utils/arch/ppc64/cpu.h             \
 	utils/arch/riscv64/cpu.h           \
 	utils/arch/x86_64/cpu.h            \
+	utils/arch/loongarch64/cpu.h       \
 	utils/arch/cpu.h                   \
 	utils/arch/cuda_def.h              \
 	utils/ucc_compiler_def.h           \
