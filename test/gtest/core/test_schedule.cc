@@ -1958,3 +1958,49 @@ UCC_TEST_F(test_schedule_error, concurrent_errors)
     }
     EXPECT_EQ(2 * iters, n_cbs);
 }
+
+static ucc_status_t test_repost_post(ucc_coll_task_t *task)
+{
+    task->status = UCC_OK;
+    return ucc_task_complete(task);
+}
+
+/* A persistent collective posts the same schedule again: the dependencies
+   between its tasks have to fire every time */
+UCC_TEST_F(test_schedule, repost_rearms_dependencies)
+{
+    ucc_context_t      core_ctx;
+    ucc_base_context_t base_ctx;
+    ucc_base_team_t    team;
+    ucc_schedule_t     schedule;
+    test_coll_task     tasks[2];
+
+    memset(&core_ctx, 0, sizeof(core_ctx));
+    memset(&base_ctx, 0, sizeof(base_ctx));
+    memset(&team, 0, sizeof(team));
+    base_ctx.ucc_context = &core_ctx;
+    team.context         = &base_ctx;
+
+    ucc_coll_task_construct(&schedule.super);
+    EXPECT_EQ(UCC_OK, ucc_schedule_init(&schedule, NULL, &team));
+    for (auto &t : tasks) {
+        t.post = test_repost_post;
+        EXPECT_EQ(UCC_OK, ucc_schedule_add_task(&schedule, &t));
+    }
+    EXPECT_EQ(
+        UCC_OK,
+        ucc_task_subscribe_dep(
+            &schedule.super, &tasks[0], UCC_EVENT_SCHEDULE_STARTED));
+    EXPECT_EQ(
+        UCC_OK,
+        ucc_task_subscribe_dep(&tasks[0], &tasks[1], UCC_EVENT_COMPLETED));
+
+    for (int i = 0; i < 3; i++) {
+        tasks[0].super.status = UCC_OPERATION_INITIALIZED;
+        tasks[1].super.status = UCC_OPERATION_INITIALIZED;
+        EXPECT_EQ(UCC_OK, ucc_schedule_start(&schedule.super));
+        EXPECT_EQ(UCC_OK, tasks[1].super.status) << "post " << i;
+        EXPECT_EQ(UCC_OK, schedule.super.super.status) << "post " << i;
+    }
+    ucc_coll_task_destruct(&schedule.super);
+}
