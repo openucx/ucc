@@ -558,6 +558,10 @@ ucc_tl_ucp_reduce_scatter_knomial_init(ucc_base_coll_args_t *coll_args,
     size_t             count   = coll_args->args.dst.info.count;
     ucc_kn_radix_t     radix, cfg_radix;
 
+    if (ucc_tl_ucp_is_int_avg(&coll_args->args, UCC_TL_TEAM_RANK(tl_team))) {
+        return UCC_ERR_NOT_SUPPORTED;
+    }
+
     cfg_radix = UCC_TL_UCP_TEAM_LIB(tl_team)->cfg.reduce_scatter_kn_radix;
     radix = ucc_knomial_pattern_get_min_radix(cfg_radix, size, count);
     return ucc_tl_ucp_reduce_scatter_knomial_init_r(coll_args, team, task_h,

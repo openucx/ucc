@@ -51,6 +51,10 @@ ucc_status_t ucc_tl_ucp_allreduce_dbt_init(ucc_base_coll_args_t *coll_args,
     ucc_coll_task_t     *reduce_task, *bcast_task;
     ucc_status_t         status;
 
+    if (ucc_tl_ucp_is_int_avg(&coll_args->args, UCC_TL_TEAM_RANK(tl_team))) {
+        return UCC_ERR_NOT_SUPPORTED;
+    }
+
     if (UCC_IS_INPLACE(args.args)) {
         return UCC_ERR_NOT_SUPPORTED;
     }

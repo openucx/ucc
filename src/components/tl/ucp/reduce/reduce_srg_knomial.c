@@ -331,6 +331,10 @@ ucc_status_t ucc_tl_ucp_reduce_srg_knomial_init(ucc_base_coll_args_t *coll_args,
     size_t                 max_frag_count;
     ucc_pipeline_params_t  pipeline_params;
 
+    if (ucc_tl_ucp_is_int_avg(&coll_args->args, trank)) {
+        return UCC_ERR_NOT_SUPPORTED;
+    }
+
     st  = ucc_tl_ucp_get_schedule(tl_team, coll_args, &schedule);
     if (ucc_unlikely(UCC_OK != st)) {
         goto err_out;

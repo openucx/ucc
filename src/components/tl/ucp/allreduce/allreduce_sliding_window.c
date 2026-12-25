@@ -573,6 +573,10 @@ ucc_tl_ucp_allreduce_sliding_window_init(ucc_base_coll_args_t *coll_args,
     ucc_tl_ucp_task_t                        *rdma_task;
     ucc_coll_task_t                          *barrier_task;
 
+    if (ucc_tl_ucp_is_int_avg(&coll_args->args, UCC_TL_TEAM_RANK(tl_team))) {
+        return UCC_ERR_NOT_SUPPORTED;
+    }
+
     if (!(coll_args->args.mask  & UCC_COLL_ARGS_FIELD_GLOBAL_WORK_BUFFER) ||
         !(coll_args->args.mask  & UCC_COLL_ARGS_FIELD_FLAGS)              ||
         !(coll_args->args.flags & UCC_COLL_ARGS_FLAG_MEM_MAPPED_BUFFERS)) {

@@ -320,7 +320,7 @@ ucc_status_t ucc_tl_ucp_reduce_dbt_init(ucc_base_coll_args_t *coll_args,
                                         ucc_base_team_t      *team,
                                         ucc_coll_task_t     **task_h)
 {
-    ucc_tl_ucp_team_t *tl_team;
+    ucc_tl_ucp_team_t *tl_team = ucc_derived_of(team, ucc_tl_ucp_team_t);
     ucc_tl_ucp_task_t *task;
     ucc_rank_t         rank, size;
     ucc_memory_type_t  mtype;
@@ -329,12 +329,15 @@ ucc_status_t ucc_tl_ucp_reduce_dbt_init(ucc_base_coll_args_t *coll_args,
     size_t             data_size;
     ucc_status_t       status;
 
+    if (ucc_tl_ucp_is_int_avg(&coll_args->args, UCC_TL_TEAM_RANK(tl_team))) {
+        return UCC_ERR_NOT_SUPPORTED;
+    }
+
     task                 = ucc_tl_ucp_init_task(coll_args, team);
     task->super.flags    |= UCC_COLL_TASK_FLAG_EXECUTOR;
     task->super.post     = ucc_tl_ucp_reduce_dbt_start;
     task->super.progress = ucc_tl_ucp_reduce_dbt_progress;
     task->super.finalize = ucc_tl_ucp_reduce_dbt_finalize;
-    tl_team              = TASK_TEAM(task);
     rank                 = UCC_TL_TEAM_RANK(tl_team);
     size                 = UCC_TL_TEAM_SIZE(tl_team);
     ucc_dbt_build_trees(rank, size, &task->reduce_dbt.trees[0],
