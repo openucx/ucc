@@ -125,6 +125,9 @@ typedef struct ucc_tl_ucp_task {
             ucc_rank_t              recv_dist;
             ucp_mem_h               dst_memh;
             ucp_mem_h               src_memh;
+            ucc_mc_buffer_header_t *scratch_header;
+            void                   *user_dst;
+            ucc_rank_t              unpack_rank;
         } allgather_kn;
         struct {
             /*
