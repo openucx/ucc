@@ -102,6 +102,7 @@ gtest_SOURCES =                           \
 	coll/test_scatter.cc                  \
 	coll/test_scatterv.cc                 \
 	coll/test_cl_hier_frags.cc            \
+	coll/test_int_avg.cc                  \
 	utils/test_string.cc                  \
 	utils/test_ep_map.cc                  \
 	utils/test_lock_free_queue.cc         \

@@ -81,8 +81,13 @@ ucc_status_t ucc_tl_ucp_reduce_knomial_init(ucc_base_coll_args_t *coll_args,
                                             ucc_base_team_t      *team,
                                             ucc_coll_task_t     **task_h)
 {
+    ucc_tl_ucp_team_t *tl_team = ucc_derived_of(team, ucc_tl_ucp_team_t);
     ucc_tl_ucp_task_t *task;
     ucc_status_t       status;
+
+    if (ucc_tl_ucp_is_int_avg(&coll_args->args, UCC_TL_TEAM_RANK(tl_team))) {
+        return UCC_ERR_NOT_SUPPORTED;
+    }
 
     task    = ucc_tl_ucp_init_task(coll_args, team);
     status  = ucc_tl_ucp_reduce_init(task);

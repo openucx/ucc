@@ -106,13 +106,60 @@ ucc_status_t ucc_tl_ucp_coll_finalize(ucc_coll_task_t *coll_task)
     return UCC_OK;
 }
 
+int ucc_tl_ucp_is_int_avg(const ucc_coll_args_t *args, ucc_rank_t rank)
+{
+    ucc_datatype_t dt;
+
+    switch (args->coll_type) {
+    case UCC_COLL_TYPE_ALLREDUCE:
+    case UCC_COLL_TYPE_REDUCE_SCATTER:
+        dt = args->dst.info.datatype;
+        break;
+    case UCC_COLL_TYPE_REDUCE_SCATTERV:
+        dt = args->dst.info_v.datatype;
+        break;
+    case UCC_COLL_TYPE_REDUCE:
+        dt = (args->root == rank) ? args->dst.info.datatype
+                                  : args->src.info.datatype;
+        break;
+    default:
+        return 0;
+    }
+
+    if (args->op != UCC_OP_AVG) {
+        return 0;
+    }
+
+    switch (dt) {
+    case UCC_DT_INT8:
+    case UCC_DT_INT16:
+    case UCC_DT_INT32:
+    case UCC_DT_INT64:
+    case UCC_DT_INT128:
+    case UCC_DT_UINT8:
+    case UCC_DT_UINT16:
+    case UCC_DT_UINT32:
+    case UCC_DT_UINT64:
+    case UCC_DT_UINT128:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 ucc_status_t ucc_tl_ucp_coll_init(ucc_base_coll_args_t *coll_args,
                                   ucc_base_team_t *team,
                                   ucc_coll_task_t **task_h)
 {
-    ucc_tl_ucp_task_t    *task = ucc_tl_ucp_init_task(coll_args, team);
+    ucc_tl_ucp_team_t    *tl_team = ucc_derived_of(team, ucc_tl_ucp_team_t);
+    ucc_tl_ucp_task_t    *task;
     ucc_status_t          status;
 
+    if (ucc_tl_ucp_is_int_avg(&coll_args->args, UCC_TL_TEAM_RANK(tl_team))) {
+        return UCC_ERR_NOT_SUPPORTED;
+    }
+
+    task = ucc_tl_ucp_init_task(coll_args, team);
     switch (coll_args->args.coll_type) {
     case UCC_COLL_TYPE_BARRIER:
         status = ucc_tl_ucp_barrier_init(task);

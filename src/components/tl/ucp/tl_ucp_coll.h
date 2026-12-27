@@ -87,6 +87,10 @@ ucc_status_t ucc_tl_ucp_coll_init(ucc_base_coll_args_t *coll_args,
 
 ucc_status_t ucc_tl_ucp_coll_finalize(ucc_coll_task_t *coll_task);
 
+/* AVG multiplies partial results by 1/team_size and truncates them, which is
+   wrong for integers: algorithms must reject it */
+int ucc_tl_ucp_is_int_avg(const ucc_coll_args_t *args, ucc_rank_t rank);
+
 static inline ucc_tl_ucp_task_t *ucc_tl_ucp_init_task(ucc_base_coll_args_t *coll_args,
                                                       ucc_base_team_t *team)
 {

@@ -273,6 +273,10 @@ ucc_tl_ucp_allreduce_sra_knomial_init(ucc_base_coll_args_t *coll_args,
     size_t                    max_frag_count;
     ucc_pipeline_params_t     pipeline_params;
 
+    if (ucc_tl_ucp_is_int_avg(&coll_args->args, UCC_TL_TEAM_RANK(tl_team))) {
+        return UCC_ERR_NOT_SUPPORTED;
+    }
+
     st  = ucc_tl_ucp_get_schedule(tl_team, coll_args,
                                   (ucc_tl_ucp_schedule_t **)&schedule_p);
     if (ucc_unlikely(UCC_OK != st)) {
